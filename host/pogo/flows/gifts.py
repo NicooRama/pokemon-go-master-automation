@@ -25,9 +25,9 @@ la opción ya elegida invierte el orden). Si arrancás en un perfil, no se orden
 from __future__ import annotations
 
 import logging
-import time
 from dataclasses import dataclass, field
 
+from .. import control
 from ..bot import Bot, NotFound
 from ..vision import crop_signature, same_signature
 
@@ -128,15 +128,15 @@ class GiftRunner:
         """Espera a volver al perfil. Pasados `grace` segundos, si aparece un botón
         de cerrar/OK conocido, lo toca."""
         dismiss = [t for t in self.dismiss_templates if self.bot.vision.has(t)]
-        start = time.monotonic()
-        while time.monotonic() - start < timeout + grace:
+        start = control.clock()
+        while control.clock() - start < timeout + grace:
             self.bot.look()
             # El cartel de límite diario solo aparece sobre el perfil (y tapa en
             # parte "FRIENDSHIP LEVEL"), así que también cuenta como perfil.
             if self.note_limit() or self.bot.vision.find(self.bot.frame, T_PROFILE):
                 return
-            if time.monotonic() - start < grace:
-                time.sleep(0.2)
+            if control.clock() - start < grace:
+                control.sleep(0.2)
                 continue
             m = self.bot.vision.find_any(self.bot.frame, dismiss) if dismiss else None
             if m:
@@ -155,7 +155,7 @@ class GiftRunner:
             self.bot.save_debug("no_pin")
             return False
         self.bot.tap_match(m)
-        time.sleep(self.pin_hold_s)  # sin jitter: es un requisito del juego
+        control.sleep(self.pin_hold_s)  # sin jitter: es un requisito del juego
         on = self.bot.find(T_PIN_ON) if self.bot.vision.has(T_PIN_ON) else None
         if on:
             self.bot.tap_match(on)
@@ -176,11 +176,11 @@ class GiftRunner:
         return True
 
     def _wait_pin_off(self, timeout: float) -> bool:
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+        deadline = control.clock() + timeout
+        while control.clock() < deadline:
             if self.bot.find(T_PIN_OFF):
                 return True
-            time.sleep(0.15)
+            control.sleep(0.15)
         return False
 
     # ------------------------------------------------------------ navegación
@@ -245,7 +245,7 @@ class GiftRunner:
             log.debug("Orden %s: flecha=%s, toco la opción", label, state)
             self.bot.tap_match(opt)
             self.bot.wait_for(T_FRIENDS_LIST, timeout=5)
-            time.sleep(0.5)
+            control.sleep(0.5)
         self.bot.save_debug("sort")
         raise NotFound(f"No pude ordenar la lista por {label}")
 
@@ -255,12 +255,12 @@ class GiftRunner:
         m = self.bot.wait_for([T_PROFILE, T_BTN_OPEN, T_OPEN_LIMIT], timeout=8)
         if m.name == T_PROFILE:
             # La pantalla del regalo aparece un instante después que el perfil.
-            deadline = time.monotonic() + self.gift_appear_s
-            while time.monotonic() < deadline:
+            deadline = control.clock() + self.gift_appear_s
+            while control.clock() < deadline:
                 m = self.bot.find_any([T_BTN_OPEN, T_OPEN_LIMIT])
                 if m:
                     break
-                time.sleep(0.1)
+                control.sleep(0.1)
         if m and m.name == T_OPEN_LIMIT:
             self.note_limit()
 
@@ -270,16 +270,16 @@ class GiftRunner:
         x1, y1, x2, y2, ms = self.next_swipe
         for _ in range(2):  # un reintento solo si el swipe no "agarró"
             self.bot.swipe(x1, y1, x2, y2, int(ms))
-            deadline = time.monotonic() + self.swipe_settle_s
-            while time.monotonic() < deadline:
+            deadline = control.clock() + self.swipe_settle_s
+            while control.clock() < deadline:
                 self.bot.look()
                 if self.bot.vision.find(self.bot.frame, T_BTN_OPEN) or self.note_limit():
                     return True  # apareció el regalo del amigo nuevo (o el cartel de límite)
                 if (self.bot.vision.find(self.bot.frame, T_PROFILE) and
                         not same_signature(before, crop_signature(self.bot.frame, self.name_region))):
-                    time.sleep(0.3)  # que termine la animación antes de tocar nada
+                    control.sleep(0.3)  # que termine la animación antes de tocar nada
                     return True
-                time.sleep(0.15)
+                control.sleep(0.15)
         return False
 
     # ---------------------------------------------------------------- pasos

@@ -10,7 +10,14 @@ touch:
     serial: null          # null = único dispositivo conectado
 
 capture:
-  backend: scrcpy         # scrcpy | adb | screen | video | folder
+  backend: scrcpy_stream  # scrcpy_stream | scrcpy | adb | screen | video | folder
+  scrcpy_stream:          # sin ventana: video del server de scrcpy decodificado en Python (PyAV)
+    serial: null
+    max_fps: 30
+    bitrate: 8M
+    max_size: 0           # 0 = lo que acepte el codificador del celular
+    server_path: null     # null = el scrcpy-server que viene con scrcpy
+    version: null         # null = la de `scrcpy --version`
   scrcpy:                 # lo más rápido (~25 ms por captura), también por ADB inalámbrico
     serial: null
     height: 1360          # alto de la ventana en la PC (más chico = menos precisión)
@@ -92,3 +99,16 @@ hearts:
   grid_cp_regions: [[0.083, 0.231, 0.315, 0.26], [0.398, 0.231, 0.63, 0.26]]  # PC de las celdas 1 y 2
   surrender_ok_point: [0.5, 0.517]     # OK de "Surrender and exit?"
   sort_fab_point: [0.865, 0.94]        # botón de orden de la grilla
+
+pvp:
+  search: age0            # búsqueda del almacenamiento a recorrer (age0 = capturados hoy)
+  leagues: [L, S, U]      # L = Little (500), S = Super (1500), U = Ultra (2500)
+  min_percent: 99         # apto si el stat product llega a este % del mejor
+  max_level: 50           # nivel máximo para el ranking (51 con mejor amigo)
+  respect_current_level: true   # no contar ligas cuyo tope ya supera a su nivel actual
+  require_cap: true       # solo ligas cuyo tope de PC limita a la especie (si no llega al tope, no cuenta)
+  skip_named: true        # saltear los que ya tienen un nombre tipo S2-99.5%
+  max_pokemon: 1000
+  capture: false          # true = no renombrar: guardar captura + datos de cada apto (--capture)
+  captures_dir: captures/pvp
+  pokedex_path: data/pokedex.json   # caché de pokemon-go-api (se actualiza cada 14 días)

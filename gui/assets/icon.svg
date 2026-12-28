@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Celular con un "ojo" de visión que apunta y un toque automático con ondas -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3b7bff"/>
+      <stop offset="1" stop-color="#7a3cff"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#16203a"/>
+      <stop offset="1" stop-color="#0e1426"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <!-- celular -->
+  <rect x="66" y="30" width="124" height="196" rx="22" fill="#f4f6ff"/>
+  <rect x="76" y="48" width="104" height="160" rx="10" fill="url(#screen)"/>
+  <rect x="112" y="37" width="32" height="5" rx="2.5" fill="#c3c9dd"/>
+  <!-- mira de visión -->
+  <g stroke="#38e08c" stroke-width="7" stroke-linecap="round" fill="none">
+    <path d="M92 76 v-14 h14"/>
+    <path d="M164 76 v-14 h-14"/>
+    <path d="M92 116 v14 h14"/>
+    <path d="M164 116 v14 h-14"/>
+  </g>
+  <circle cx="128" cy="96" r="13" fill="#38e08c"/>
+  <!-- toque con ondas -->
+  <circle cx="128" cy="170" r="30" fill="none" stroke="#ffc83d" stroke-width="5" opacity=".45"/>
+  <circle cx="128" cy="170" r="19" fill="none" stroke="#ffc83d" stroke-width="6" opacity=".8"/>
+  <circle cx="128" cy="170" r="9" fill="#ffc83d"/>
+</svg>

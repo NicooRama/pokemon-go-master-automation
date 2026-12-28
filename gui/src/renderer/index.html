@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' pogo-capture:" />
+  <title>PoGo Automation</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <aside class="sidebar">
+    <section>
+      <header class="section-head">
+        <h2>Dispositivos</h2>
+        <button id="refresh-devices" class="icon" title="Actualizar">⟳</button>
+      </header>
+      <ul id="device-list" class="device-list"></ul>
+      <p id="device-error" class="error" hidden></p>
+      <button id="open-pair" class="secondary full">＋ Emparejar / conectar</button>
+    </section>
+
+    <section>
+      <h2>Opciones</h2>
+      <label class="field">
+        <span>Toques</span>
+        <select id="touch">
+          <option value="">Según config.yaml</option>
+          <option value="adb">ADB</option>
+          <option value="esp32">ESP32</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" id="continue-on-error" /> Seguir si un programa falla</label>
+      <label class="check"><input type="checkbox" id="verbose" /> Logs detallados (-v)</label>
+    </section>
+  </aside>
+
+  <main>
+    <section class="queue-panel">
+      <header class="section-head">
+        <h2>Programas a correr</h2>
+        <span class="muted small">Se corren los marcados, en este orden</span>
+      </header>
+      <ul id="queue" class="queue"></ul>
+    </section>
+
+    <section class="controls">
+      <button id="btn-run" class="run">▶ RUN</button>
+      <button id="btn-pause" class="pause" disabled>❚❚ PAUSE</button>
+      <button id="btn-stop" class="stop" disabled>■ STOP</button>
+      <span id="status" class="status idle">Listo</span>
+    </section>
+
+    <section class="log-panel">
+      <header class="section-head">
+        <nav class="tabs">
+          <button class="tab active" data-tab="logs">Logs</button>
+          <button class="tab" data-tab="captures">Capturas <span id="captures-count" class="badge" hidden></span></button>
+        </nav>
+        <div class="log-tools" data-for="logs">
+          <label class="check"><input type="checkbox" id="autoscroll" checked /> Auto-scroll</label>
+          <button id="clear-log" class="secondary small">Limpiar</button>
+        </div>
+        <div class="log-tools" data-for="captures" hidden>
+          <button id="refresh-captures" class="secondary small">Actualizar</button>
+          <button id="open-captures" class="secondary small">Abrir carpeta</button>
+        </div>
+      </header>
+      <div id="log" class="log" data-for="logs"></div>
+      <div id="captures" class="captures" data-for="captures" hidden></div>
+    </section>
+  </main>
+
+  <dialog id="pair-dialog">
+    <form method="dialog" class="pair-form">
+      <h2>Emparejar un dispositivo</h2>
+      <p class="muted">
+        En el celular: <b>Opciones de desarrollador → Depuración inalámbrica → Vincular dispositivo con código</b>.
+        Usá la IP:puerto y el código que muestra ese cartel.
+      </p>
+      <div class="row">
+        <input id="pair-address" placeholder="192.168.0.10:37123" />
+        <input id="pair-code" placeholder="Código (6 dígitos)" maxlength="6" />
+        <button type="button" id="do-pair">Emparejar</button>
+      </div>
+
+      <h3>Conectar</h3>
+      <p class="muted">Después de emparejar, conectá con la IP:puerto de la pantalla <b>Depuración inalámbrica</b> (no la del cartel de vinculación).</p>
+      <div class="row">
+        <input id="connect-address" placeholder="192.168.0.10:41235" />
+        <button type="button" id="do-connect">Conectar</button>
+      </div>
+
+      <h3>Buscar en la red <button type="button" id="do-mdns" class="secondary small">Buscar</button></h3>
+      <ul id="mdns-list" class="mdns-list"></ul>
+
+      <pre id="pair-output" class="pair-output" hidden></pre>
+      <div class="dialog-actions">
+        <button value="close" class="secondary">Cerrar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="capture-dialog" class="capture-dialog">
+    <form method="dialog">
+      <div class="capture-view">
+        <img id="capture-img" alt="" />
+        <div class="capture-info">
+          <div id="capture-result" class="capture-result"></div>
+          <div id="capture-when" class="muted"></div>
+          <dl id="capture-details" class="capture-details"></dl>
+          <div class="dialog-actions">
+            <button type="button" id="capture-delete" class="secondary danger">Borrar</button>
+            <button value="close">Cerrar</button>
+          </div>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -4,6 +4,9 @@ Todas devuelven un frame BGR (numpy, formato OpenCV) que debe contener SOLO la
 pantalla del celular, sin bordes: las coordenadas normalizadas de la visión se
 usan directo como coordenadas de toque.
 
+- scrcpy_stream: sin ventana. Arranca el server de scrcpy en el celular y
+          decodifica el video directo (PyAV). Igual de rápido que `scrcpy` y no
+          lo tapa nada (notificaciones, otras ventanas). Recomendado.
 - scrcpy: abre scrcpy y captura su ventana. Lo más rápido (~20 ms), también
           por ADB inalámbrico. La ventana tiene que quedar visible.
 - adb:    `adb exec-out screencap`. Simple pero lento: ~2 s por WiFi con gzip.
@@ -17,9 +20,14 @@ from __future__ import annotations
 
 import glob
 import gzip
+import logging
 import os
+import random
+import re
 import shutil
+import socket
 import subprocess
+import threading
 import time
 from abc import ABC, abstractmethod
 
@@ -66,6 +74,196 @@ class AdbCapture(CaptureBackend):
             raise RuntimeError(f"screencap crudo inesperado ({len(data)} bytes para {w}x{h})")
         rgba = np.frombuffer(data, np.uint8, offset=header).reshape(h, w, 4)
         return cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGR)
+
+
+log = logging.getLogger("pogo.capture")
+
+
+class ScrcpyStreamCapture(CaptureBackend):
+    """Video del celular sin ventana: el mismo server que usa scrcpy, leído directo.
+
+    Sube `scrcpy-server` (el que viene con scrcpy) al celular, lo arranca por
+    `adb shell` en modo `raw_stream` (H.264 crudo, sin cabeceras) y lo recibe por
+    un `adb forward`. Un hilo decodifica con PyAV y se queda con el último
+    cuadro; `grab()` devuelve ese cuadro al instante.
+    """
+
+    name = "scrcpy_stream"
+    REMOTE = "/data/local/tmp/scrcpy-server.jar"
+
+    def __init__(self, serial: str | None = None, adb_path: str = "adb", scrcpy_path: str = "scrcpy",
+                 server_path: str | None = None, version: str | None = None, max_fps: int = 30,
+                 bitrate: str = "8M", max_size: int = 0, port: int = 27183, first_frame_timeout: float = 15.0):
+        self.serial, self.adb_path, self.scrcpy_path = serial, adb_path, scrcpy_path
+        self.server_path, self.version = server_path, version
+        self.max_fps, self.bitrate, self.max_size = max_fps, bitrate, max_size
+        self.port, self.first_frame_timeout = port, first_frame_timeout
+        self._proc: subprocess.Popen | None = None
+        self._sock: socket.socket | None = None
+        self._thread: threading.Thread | None = None
+        self._frame: np.ndarray | None = None
+        self._frame_count = 0
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._error: str | None = None
+        self._server_log: list[str] = []
+        self._forwarded = False
+
+    # -------------------------------------------------------------- arranque
+
+    def _adb(self, *args: str, timeout: float = 30) -> subprocess.CompletedProcess:
+        cmd = [self.adb_path] + (["-s", self.serial] if self.serial else []) + list(args)
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+
+    def _find_server(self) -> tuple[str, str]:
+        """Ruta de scrcpy-server y su versión (tiene que coincidir exacto con la que se le pasa)."""
+        path = self.server_path or os.environ.get("SCRCPY_SERVER_PATH")
+        exe = shutil.which(self.scrcpy_path)
+        if not path:
+            if not exe:
+                raise RuntimeError("No encuentro scrcpy: instalalo o poné capture.scrcpy_stream.server_path")
+            path = os.path.join(os.path.dirname(os.path.realpath(exe)), "scrcpy-server")
+        if not os.path.isfile(path):
+            raise RuntimeError(f"No existe {path} (capture.scrcpy_stream.server_path)")
+        version = self.version
+        if not version:
+            if not exe:
+                raise RuntimeError("Poné capture.scrcpy_stream.version (la versión de scrcpy-server)")
+            out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=15).stdout
+            m = re.search(r"scrcpy (\S+)", out)
+            if not m:
+                raise RuntimeError(f"No pude leer la versión de scrcpy: {out[:200]!r}")
+            version = m.group(1)
+        return path, version
+
+    def connect(self) -> None:
+        import av  # noqa: F401  (falla temprano si falta PyAV)
+
+        path, version = self._find_server()
+        r = self._adb("push", path, self.REMOTE, timeout=60)
+        if r.returncode != 0:
+            raise RuntimeError(f"No pude subir scrcpy-server: {r.stderr.strip()}")
+        scid = "%08x" % random.randint(0, 0x7FFFFFFF)
+        r = self._adb("forward", f"tcp:{self.port}", f"localabstract:scrcpy_{scid}")
+        if r.returncode != 0:
+            raise RuntimeError(f"adb forward falló: {r.stderr.strip()}")
+        self._forwarded = True
+        args = ["shell", f"CLASSPATH={self.REMOTE}", "app_process", "/", "com.genymobile.scrcpy.Server", version,
+                f"scid={scid}", "log_level=info", "tunnel_forward=true", "audio=false", "control=false",
+                "raw_stream=true", "video_codec=h264", f"max_fps={self.max_fps}",
+                f"video_bit_rate={_bitrate(self.bitrate)}", f"max_size={self.max_size}", "cleanup=true"]
+        cmd = [self.adb_path] + (["-s", self.serial] if self.serial else []) + args
+        self._proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                      errors="ignore")
+        threading.Thread(target=self._read_server_log, daemon=True).start()
+
+        first = self._open_socket()
+        self._thread = threading.Thread(target=self._decode_loop, args=(first,), daemon=True)
+        self._thread.start()
+        deadline = time.monotonic() + self.first_frame_timeout
+        while self._frame is None and time.monotonic() < deadline:
+            if self._error:
+                break
+            time.sleep(0.05)
+        if self._frame is None:
+            self.close()
+            raise RuntimeError("scrcpy-server no mandó video" + (f": {self._error}" if self._error else "")
+                               + "\n" + "\n".join(self._server_log[-10:]))
+        log.debug("scrcpy_stream: %dx%d", self._frame.shape[1], self._frame.shape[0])
+
+    def _read_server_log(self) -> None:
+        for line in self._proc.stdout:
+            line = line.rstrip()
+            if line:
+                self._server_log.append(line)
+                # El "IllegalArgumentException" del primer intento es normal: el server
+                # reintenta con los límites del codificador.
+                log.debug("scrcpy-server: %s", line)
+
+    def _open_socket(self) -> bytes:
+        """Con adb forward la conexión TCP se acepta aunque el server no escuche todavía:
+        se reintenta hasta recibir los primeros bytes."""
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if self._proc.poll() is not None:
+                raise RuntimeError("scrcpy-server terminó al arrancar:\n" + "\n".join(self._server_log[-10:]))
+            try:
+                s = socket.create_connection(("127.0.0.1", self.port), timeout=3)
+                s.settimeout(5)
+                data = s.recv(1 << 16)
+                if data:
+                    s.settimeout(None)
+                    self._sock = s
+                    return data
+                s.close()
+            except OSError:
+                pass
+            time.sleep(0.2)
+        raise RuntimeError("No pude conectarme a scrcpy-server:\n" + "\n".join(self._server_log[-10:]))
+
+    def _decode_loop(self, data: bytes) -> None:
+        import av
+
+        codec = av.CodecContext.create("h264", "r")
+        try:   # sin retener cuadros en el decodificador: el último cuadro es el de ahora
+            from av.codec.context import Flags
+            codec.flags |= Flags.low_delay
+        except Exception:
+            pass
+        try:
+            while not self._stop.is_set():
+                for packet in codec.parse(data):
+                    try:
+                        frames = codec.decode(packet)
+                    except av.error.InvalidDataError:
+                        continue   # cuadros previos al primer keyframe
+                    for frame in frames:
+                        img = frame.to_ndarray(format="bgr24")
+                        with self._lock:
+                            self._frame = img
+                            self._frame_count += 1
+                data = self._sock.recv(1 << 16)
+                if not data:
+                    self._error = "el video se cortó"
+                    break
+        except OSError as e:
+            if not self._stop.is_set():
+                self._error = f"el video se cortó ({e})"
+
+    # ------------------------------------------------------------------ uso
+
+    def grab(self) -> np.ndarray:
+        if self._proc is None:
+            self.connect()
+        if self._error:
+            raise RuntimeError(f"scrcpy_stream: {self._error}")
+        with self._lock:
+            return self._frame.copy()
+
+    def close(self) -> None:
+        self._stop.set()
+        if self._sock:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+        if self._proc and self._proc.poll() is None:
+            self._proc.terminate()
+        if self._forwarded:
+            try:
+                self._adb("forward", "--remove", f"tcp:{self.port}", timeout=10)
+            except Exception:
+                pass
+            self._forwarded = False
+
+
+def _bitrate(v) -> int:
+    """'8M' -> 8000000."""
+    if isinstance(v, (int, float)):
+        return int(v)
+    v = str(v).strip().upper()
+    mult = {"K": 1_000, "M": 1_000_000}.get(v[-1:], 1)
+    return int(float(v.rstrip("KM")) * mult)
 
 
 class ScrcpyCapture(CaptureBackend):
@@ -277,6 +475,12 @@ class FolderCapture(CaptureBackend):
 def create_capture(cfg: dict) -> CaptureBackend:
     backend = cfg.get("backend", "adb")
     o = cfg.get(backend, {}) or {}
+    if backend == "scrcpy_stream":
+        return ScrcpyStreamCapture(serial=o.get("serial"), adb_path=o.get("adb_path", "adb"),
+                                   scrcpy_path=o.get("scrcpy_path", "scrcpy"), server_path=o.get("server_path"),
+                                   version=o.get("version"), max_fps=o.get("max_fps", 30),
+                                   bitrate=o.get("bitrate", "8M"), max_size=o.get("max_size", 0),
+                                   port=o.get("port", 27183))
     if backend == "scrcpy":
         return ScrcpyCapture(serial=o.get("serial"), scrcpy_path=o.get("scrcpy_path", "scrcpy"),
                              height=o.get("height", 1360), x=o.get("x"), y=o.get("y", 30),
@@ -291,4 +495,4 @@ def create_capture(cfg: dict) -> CaptureBackend:
                             crop=o.get("crop"))
     if backend == "folder":
         return FolderCapture(path=o["path"])
-    raise ValueError(f"capture.backend desconocido: {backend!r} (opciones: scrcpy, adb, screen, video, folder)")
+    raise ValueError(f"capture.backend desconocido: {backend!r} (opciones: scrcpy_stream, scrcpy, adb, screen, video, folder)")

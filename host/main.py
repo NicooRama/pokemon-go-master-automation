@@ -4,13 +4,18 @@
   py main.py send-gifts                    solo envía regalos (pin/despin en los primeros 3)
   py main.py gifts                         abre y envía en la misma pasada
   py main.py hearts [--below-cp N]         corazones de compañero recorriendo los BFU
+  py main.py pvp [--search Q] [--dry-run]  evalúa IV para PvP y renombra los aptos (S2-99.5%)
   py main.py screenshot [-o archivo.png]   guarda una captura del celular
   py main.py template NOMBRE [--image f]   recorta un template con el mouse
   py main.py detect [--image f]            muestra qué templates se ven en pantalla
   py main.py tap X Y                       toque de prueba (coordenadas 0..1)
   py main.py swipe X1 Y1 X2 Y2 [MS]        swipe de prueba
 
-Opción global: --config config.yaml (default)
+Opciones globales (antes del comando):
+  --config config.yaml   archivo de configuración (default)
+  --serial SERIAL        dispositivo adb a usar (pisa los `serial` de la config)
+  --touch adb|esp32      backend de toques (pisa touch.backend)
+  --control-stdin        acepta pause/resume/stop por stdin (lo usa la GUI)
 """
 
 from __future__ import annotations
@@ -24,7 +29,9 @@ import time
 import cv2
 import yaml
 
+from pogo import control
 from pogo.bot import Bot
+from pogo.control import StopRequested
 from pogo.capture import create_capture
 from pogo.touch import create_touch
 from pogo.vision import Vision
@@ -37,6 +44,17 @@ def load_config(path: str) -> dict:
         sys.exit(f"No existe {path}. Copiá config.example.yaml a config.yaml y editalo.")
     with open(path, encoding="utf-8") as f:
         return yaml.safe_load(f) or {}
+
+
+def apply_overrides(cfg: dict, args) -> None:
+    """--serial y --touch de la línea de comandos pisan lo de config.yaml."""
+    if args.touch:
+        cfg.setdefault("touch", {})["backend"] = args.touch
+    if args.serial:
+        for section, backends in (("touch", ("adb",)), ("capture", ("adb", "scrcpy", "scrcpy_stream"))):
+            sec = cfg.setdefault(section, {})
+            for b in backends:
+                sec[b] = {**(sec.get(b) or {}), "serial": args.serial}
 
 
 def make_vision(cfg: dict) -> Vision:
@@ -90,6 +108,38 @@ def run_gifts(cfg: dict, open_: bool, send: bool) -> None:
         bot = Bot(capture, touch, make_vision(cfg), cfg.get("humanize"),
                   debug_dir=os.path.join(HERE, cfg.get("vision", {}).get("debug_dir", "debug")))
         stats = GiftRunner(bot, gifts_cfg).run()
+        logging.info("Listo: %s", stats)
+    finally:
+        touch.close()
+        capture.close()
+
+
+def cmd_pvp(cfg: dict, args) -> None:
+    from pogo.flows.pvp import PvpRunner
+
+    pcfg = dict(cfg.get("pvp", {}))
+    if args.search:
+        pcfg["search"] = args.search
+    if args.dry_run:
+        pcfg["dry_run"] = True
+    if args.capture:
+        pcfg["capture"] = True
+    pcfg["captures_dir"] = os.path.join(HERE, pcfg.get("captures_dir", "captures/pvp"))
+    if args.max is not None:
+        pcfg["max_pokemon"] = args.max
+    if args.min_percent is not None:
+        pcfg["min_percent"] = args.min_percent
+    capture = create_capture(cfg["capture"])
+    touch = create_touch(cfg["touch"])
+    capture.connect()
+    touch.connect()
+    try:
+        bot = Bot(capture, touch, make_vision(cfg), cfg.get("humanize"),
+                  debug_dir=os.path.join(HERE, cfg.get("vision", {}).get("debug_dir", "debug")))
+        runner = PvpRunner(bot, pcfg, os.path.join(HERE, pcfg.get("pokedex_path", "data/pokedex.json")))
+        stats = runner.run()
+        for line in stats.results:
+            logging.info("  %s", line)
         logging.info("Listo: %s", stats)
     finally:
         touch.close()
@@ -201,6 +251,9 @@ def main() -> None:
     p = argparse.ArgumentParser(description="Automatización de Pokémon GO")
     p.add_argument("--config", default=os.path.join(HERE, "config.yaml"))
     p.add_argument("-v", "--verbose", action="store_true")
+    p.add_argument("--serial", help="dispositivo adb (adb devices)")
+    p.add_argument("--touch", choices=["adb", "esp32"], help="backend de toques")
+    p.add_argument("--control-stdin", action="store_true", help="pause/resume/stop por stdin")
     # -v también después del comando (main.py gifts -v); SUPPRESS para no pisar el global
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("-v", "--verbose", action="store_true", default=argparse.SUPPRESS)
@@ -215,6 +268,14 @@ def main() -> None:
     s.add_argument("--tag", help="etiqueta a recorrer (default: la de config, BFU)")
     s.add_argument("--battles", type=int, help="batallas por compañero (default 3)")
     s.add_argument("--max", type=int, help="cuántos compañeros atender como máximo")
+
+    s = sub.add_parser("pvp", parents=[common], help="evaluar para PvP y renombrar los aptos")
+    s.add_argument("--search", help="búsqueda del almacenamiento (default: la de config, age0)")
+    s.add_argument("--dry-run", action="store_true", help="evaluar sin renombrar")
+    s.add_argument("--capture", action="store_true",
+                   help="no renombrar: guardar una captura de cada apto en captures/pvp (se ven en la interfaz)")
+    s.add_argument("--max", type=int, help="cuántos Pokémon evaluar como máximo")
+    s.add_argument("--min-percent", type=float, help="porcentaje mínimo para ser apto (default 99)")
 
     s = sub.add_parser("screenshot", parents=[common], help="guardar captura")
     s.add_argument("-o", "--output")
@@ -241,8 +302,18 @@ def main() -> None:
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s", datefmt="%H:%M:%S")
     cfg = load_config(args.config)
-    {"open-gifts": cmd_open_gifts, "send-gifts": cmd_send_gifts, "gifts": cmd_gifts, "hearts": cmd_hearts, "screenshot": cmd_screenshot, "template": cmd_template,
-     "detect": cmd_detect, "tap": cmd_tap, "swipe": cmd_swipe}[args.cmd](cfg, args)
+    apply_overrides(cfg, args)
+    if args.control_stdin:
+        control.listen_stdin()
+    commands = {"open-gifts": cmd_open_gifts, "send-gifts": cmd_send_gifts, "gifts": cmd_gifts, "hearts": cmd_hearts,
+                "pvp": cmd_pvp,
+                "screenshot": cmd_screenshot, "template": cmd_template, "detect": cmd_detect, "tap": cmd_tap,
+                "swipe": cmd_swipe}
+    try:
+        commands[args.cmd](cfg, args)
+    except (StopRequested, KeyboardInterrupt):
+        logging.warning("Detenido por el usuario")
+        sys.exit(130)
 
 
 if __name__ == "__main__":

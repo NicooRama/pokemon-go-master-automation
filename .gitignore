@@ -6,3 +6,6 @@ host/debug/
 host/screenshots/
 firmware/.pio/
 firmware/.vscode/
+gui/node_modules/
+host/data/
+host/captures/

@@ -63,3 +63,15 @@ Ya están todos recortados (capturas en `screenshots/hearts/`). Juego en inglés
 | `battle_flee`, `surrender_title`, `battle_done` | Rendirse y "GOOD EFFORT!" |
 
 Los PC se leen con `digits/0.png` … `digits/9.png` (`pogo/digits.py`).
+
+## Evaluación PvP (`pvp`)
+
+| Nombre | Pantalla |
+|--------|----------|
+| `menu_pokemon` | Menú principal: botón POKÉMON |
+| `detail_appraise` | Detalle del Pokémon: botón redondo de tasación (abajo a la derecha) |
+| `appraise_attack` | Tasación abierta: texto "Attack" (ancla de las 3 barras de IV) |
+| `rename_title`, `rename_ok` | Diálogo "Set Nickname" y su botón OK |
+
+Nombre, PC, PS y caramelo se leen con el OCR de Windows (`pogo/ocr.py`); las
+barras de IV, por color (relleno vs. gris) en `pogo/flows/pvp.py`.

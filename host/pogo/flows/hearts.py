@@ -27,11 +27,11 @@ from __future__ import annotations
 
 import logging
 import os
-import time
 from dataclasses import dataclass, field
 
 import cv2
 
+from .. import control
 from ..bot import Bot, NotFound
 from ..digits import DigitReader, binarize, region_crop
 
@@ -170,7 +170,7 @@ class HeartsRunner:
                         b.tap_match(m)
                         break
             else:
-                time.sleep(1.0)
+                control.sleep(1.0)
                 continue
             b.sleep(1.8)
         b.save_debug("hearts_no_mapa")

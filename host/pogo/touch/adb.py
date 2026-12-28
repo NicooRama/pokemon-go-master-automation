@@ -85,7 +85,7 @@ class AdbTouch(TouchBackend):
         self._input(f"swipe {a} {b} {c} {d} {int(duration_ms)}")
 
     supports_keyboard = True
-    KEYCODES = {"back": 4, "enter": 66}
+    KEYCODES = {"back": 4, "enter": 66, "del": 67, "move_end": 123}
 
     def type_text(self, text: str) -> None:
         # `input text` no acepta espacios (van como %s); el resto va entre comillas

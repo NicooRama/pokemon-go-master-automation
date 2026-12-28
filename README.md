@@ -20,6 +20,9 @@ host/       Programa de la PC
   pogo/bot.py           primitivas: wait_for, tap_template, swipe...
   pogo/flows/gifts.py   flujo de abrir/enviar regalos con pin/despin
   pogo/flows/hearts.py  flujo de corazones de compañero (BFU)
+  pogo/flows/pvp.py     evalúa IV para PvP y renombra los aptos
+  pogo/pvp.py           rankings PvP (stats de pokemon-go-api)
+  pogo/ocr.py           OCR de Windows (nombre, PC, PS, caramelo)
   pogo/digits.py        lector de PC (OCR por plantillas de dígitos)
   templates/            recortes de pantalla (ver templates/README.md)
 ```
@@ -55,10 +58,18 @@ copy config.example.yaml config.yaml
 
 ## 3. Captura de pantalla
 
-Por defecto `capture.backend: adb`, que necesita depuración USB. Para no usar ADB
-para nada: duplicá la pantalla en la PC (scrcpy, una capturadora HDMI, la cámara
-virtual de OBS) y usá `screen` o `video` recortando **exactamente** la pantalla
-del celular.
+Por defecto `capture.backend: scrcpy_stream`: sin ventana. Arranca en el celular
+el server de scrcpy (hace falta tener [scrcpy](https://github.com/Genymobile/scrcpy)
+instalado) y decodifica el video en Python con PyAV. Es rápido, anda por ADB
+inalámbrico y ninguna notificación ni ventana lo puede tapar.
+
+Otras opciones: `scrcpy` (abre la ventana de scrcpy y la fotografía; tiene que
+quedar visible), `adb` (`screencap`, lento: ~2 s por captura) y, para no usar
+ADB para nada, duplicar la pantalla en la PC (capturadora HDMI, cámara virtual
+de OBS) con `screen` o `video` recortando **exactamente** la pantalla del celular.
+
+La pantalla del celular tiene que estar encendida y desbloqueada: con la
+pantalla bloqueada el video llega negro.
 
 ## 4. Templates y ejecución
 
@@ -105,10 +116,70 @@ Limitaciones:
 - Necesita `touch.backend: adb`: escribe en el buscador y usa la tecla Atrás
   para rendirse. La ESP32 todavía no tiene teclado.
 - Con AR desactivado en el juego.
-- La captura es de la ventana de scrcpy en la PC: activá "No molestar" en Windows
-  para que ninguna notificación la tape. Si un paso se traba igual, vuelve al
-  mapa y lo reintenta (`hearts.step_retries`).
+- Si un paso se traba (un cartel que llega tarde, un toque perdido), vuelve al
+  mapa y lo reintenta (`hearts.step_retries`). Con `capture.backend: scrcpy`
+  activá "No molestar" en Windows para que ninguna notificación tape la ventana.
 - El límite diario son 20 cambios de compañero: cuando "SWAP BUDDIES" aparece en
   gris, termina.
 
 Si algo no se reconoce, la captura del momento queda en `host\debug\`.
+
+### Evaluar para PvP
+
+```powershell
+.venv\Scripts\python main.py pvp                     # recorre la búsqueda de config (age0 = capturados hoy)
+.venv\Scripts\python main.py pvp --search "age0-7"   # otra búsqueda del juego
+.venv\Scripts\python main.py pvp --dry-run           # evalúa y muestra, sin renombrar
+.venv\Scripts\python main.py pvp --capture           # no renombra: guarda una captura de cada apto
+```
+
+Con `--capture` (en la interfaz: "Capturar en vez de renombrar") cada apto queda
+como `host\captures\pvp\AAAAMMDD-HHMMSS_Especie.jpg` (la tasación, con PC y
+barras de IV) más un `.json` con especie, nivel, IV y rankings. Se ven en la
+pestaña **Capturas** de la interfaz, agrupadas por día y con la hora.
+
+Dejá el juego en el mapa, en la lista de Pokémon o con un Pokémon abierto (arranca
+desde ese). Por cada uno lee nombre, PC, PS y caramelo con el OCR de Windows, abre
+la tasación y lee las 3 barras de IV, identifica especie y nivel (la que da
+exactamente ese PC y esos PS) y calcula el ranking en Little (L, 500), Super
+(S, 1500) y Ultra (U, 2500) para la especie y todas sus evoluciones. Si alguna
+llega al 99 % del mejor stat product, lo renombra con la de mejor ranking:
+`S2-99.5%` = Super Liga, puesto 2 de 4096, 99,5 %.
+
+Reglas (sección `pvp:` de `config.yaml`):
+- `min_percent: 99`, `max_level: 50`, `leagues: [L, S, U]`.
+- `respect_current_level`: no cuenta una liga si a su nivel actual ya supera el
+  tope (no se puede bajar de nivel).
+- `require_cap`: no cuenta una liga si la especie ni con 15/15/15 llega al tope
+  (ahí el "ranking" sería el de IV perfectos, no uno de PvP).
+- `skip_named`: saltea los que ya tienen un nombre con ese formato.
+
+Los stats salen de [pokemon-go-api](https://pokemon-go-api.github.io/pokemon-go-api/)
+y quedan en caché en `host\data\pokedex.json` (se actualizan cada 14 días).
+Necesita ADB para escribir el nombre y el idioma inglés del OCR de Windows
+(viene instalado si Windows está en inglés o se agrega en Idioma).
+
+## 5. Interfaz gráfica (Electron)
+
+```powershell
+cd gui
+npm install
+npm start
+```
+
+Para abrirla con doble clic: `powershell -ExecutionPolicy Bypass -File gui\create-shortcut.ps1`
+crea el acceso directo **PoGo Automation** en el Escritorio y en el menú Inicio.
+
+- **Dispositivos**: lista `adb devices` (se refresca sola); clic para elegir en cuál correr.
+  **Emparejar / conectar** hace `adb pair` + `adb connect` para depuración inalámbrica
+  (con búsqueda mDNS para no tipear la IP).
+- **Programas a correr**: marcá uno o más; se corren uno detrás del otro en el orden
+  de la lista. `hearts` muestra sus opciones al marcarlo (`--below-cp`, `--battles`, ...).
+- **RUN / PAUSE / STOP**: la pausa es cooperativa: el programa se frena antes del
+  próximo toque o captura y los timeouts no corren mientras está en pausa. STOP corta
+  la cola; si en 8 s no terminó solo, se mata el proceso (y su scrcpy).
+- **Logs**: la salida de `main.py` en vivo, coloreada por nivel.
+
+Por dentro corre `host\.venv\Scripts\python.exe main.py --control-stdin --serial <dispositivo> <programa>`
+(`POGO_PYTHON` y `ADB` cambian los ejecutables). `--serial`, `--touch` y
+`--control-stdin` también sirven desde la consola.
