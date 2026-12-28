@@ -1,0 +1,94 @@
+# Copiá este archivo a config.yaml y ajustalo.
+# Todas las coordenadas están normalizadas: 0..1 respecto de la pantalla del celular.
+
+touch:
+  backend: esp32          # esp32 | adb
+  esp32:
+    port: COM5            # Administrador de dispositivos > Puertos (COM y LPT)
+    baud: 115200
+  adb:
+    serial: null          # null = único dispositivo conectado
+
+capture:
+  backend: scrcpy         # scrcpy | adb | screen | video | folder
+  scrcpy:                 # lo más rápido (~25 ms por captura), también por ADB inalámbrico
+    serial: null
+    height: 1360          # alto de la ventana en la PC (más chico = menos precisión)
+    x: null               # null = pegada al borde derecho del monitor
+    y: 30
+  adb:                    # lento: ~2 s por captura por WiFi
+    serial: null
+    mode: gzip            # gzip | raw | png
+  screen:                 # región del monitor donde se ve el celular (scrcpy, etc.)
+    monitor: 1
+    region: null          # [left, top, ancho, alto] en píxeles; tiene que ser SOLO la pantalla
+  video:                  # capturadora / cámara virtual de OBS
+    device: 0
+    width: 1920
+    height: 1080
+    crop: null            # [x, y, ancho, alto] para recortar la pantalla del celular
+  folder:
+    path: screenshots
+
+vision:
+  reference_width: 1080
+  default_threshold: 0.85
+  templates_dir: templates
+  debug_dir: debug
+
+humanize:
+  tap_jitter: 0.004       # desvío aleatorio de cada toque (fracción de pantalla)
+  delay_jitter: 0.25      # ±25 % en las esperas
+
+gifts:
+  open: true
+  send: true
+  sort: true              # ordenar la lista: GIFT para abrir, CAN RECEIVE A GIFT para enviar
+  open_limit: 20          # límite diario de apertura (30 en algunos eventos)
+  send_limit: 100
+  pin_opens: true         # pin/despin antes de abrir cada regalo
+  pin_first_sends: 3      # pin/despin en los primeros N envíos
+  pin_hold_s: 1.25       # espera entre fijar y desfijar
+  # No son esperas fijas: se sigue apenas aparece el perfil. Durante este tiempo
+  # no se toca ninguna X / OK (para no cortar la animación).
+  open_wait_s: 5.0
+  send_wait_s: 5.0
+  gift_appear_s: 1.2      # al llegar a un amigo: lo que tarda en aparecer la pantalla del regalo
+  swipe_settle_s: 3.0     # al deslizar: cuánto esperar a que cambie de amigo antes de reintentar
+  max_friends: 400
+  # swipe para pasar al siguiente amigo desde su perfil: [x1, y1, x2, y2, ms]
+  # (= pokemon-go-arduino: x 800 -> 400, y 1950 en 1080x2400; el dedo va de derecha a izquierda)
+  next_friend_swipe: [0.74, 0.81, 0.37, 0.81, 150]
+  # zona donde está el nombre del amigo (para saber si cambió de amigo)
+  friend_name_region: [0.04, 0.055, 0.65, 0.12]
+  # puntos fijos (medidos en capturas 1080x2400): cosas que cambian de contenido
+  avatar_point: [0.12, 0.933]          # tu avatar en el mapa
+  first_friend_point: [0.40, 0.296]    # nombre del primer amigo de la lista
+  send_first_item_point: [0.255, 0.317] # primer regalo de "Which Gift do you want to send?"
+  # botones que se tocan para cerrar pantallas intermedias (si existen esos templates)
+  dismiss_templates: [btn_close_x, btn_ok]
+  # si no se ve ningún botón conocido, tocar acá (null = nunca tocar a ciegas)
+  dismiss_tap: null
+
+hearts:
+  tag: BFU                # etiqueta de los Pokémon a recorrer (se busca "BFU&cp-N")
+  battles: 3              # batallas contra Blanche por compañero (huir y rendirse da el corazón)
+  step_retries: 2         # si un paso se traba (p. ej. una notificación tapa la ventana), vuelve al mapa y reintenta
+  swap_grey_sat: 12       # saturación bajo la cual SWAP BUDDIES se considera gris (límite diario)
+  feed: true              # QUICK TREAT con Frambu dorada (sin Frambu dorada no alimenta)
+  snapshot: true          # PLAY!: souvenir + foto
+  start_below_cp: null    # retomar: solo compañeros con PC menor (= --below-cp)
+  max_buddies: 40
+  battle_start_s: 6.0     # espera desde USE THIS PARTY hasta poder huir
+  # puntos fijos (1080x2400): cosas sin template propio
+  buddy_point: [0.245, 0.935]          # ícono del compañero en el mapa
+  menu_point: [0.5, 0.935]             # Pokébola del menú principal
+  souvenir_point: [0.5, 0.738]         # donde cae el souvenir en PLAY!
+  dismiss_point: [0.5, 0.3]            # toque para cerrar "Your buddy gave you a Souvenir"
+  throw_swipe: [0.5, 0.66, 0.5, 0.42, 500]   # tirar la baya
+  party_slot_point: [0.231, 0.73]      # primer lugar del equipo
+  picker_first_cell: [0.18, 0.39]      # primera celda del selector de equipo (con búsqueda)
+  grid_first_cell: [0.18, 0.29]        # primera celda de la grilla de compañeros (con búsqueda)
+  grid_cp_regions: [[0.083, 0.231, 0.315, 0.26], [0.398, 0.231, 0.63, 0.26]]  # PC de las celdas 1 y 2
+  surrender_ok_point: [0.5, 0.517]     # OK de "Surrender and exit?"
+  sort_fab_point: [0.865, 0.94]        # botón de orden de la grilla

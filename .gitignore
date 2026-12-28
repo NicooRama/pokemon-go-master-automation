@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+host/config.yaml
+host/debug/
+host/screenshots/
+firmware/.pio/
+firmware/.vscode/

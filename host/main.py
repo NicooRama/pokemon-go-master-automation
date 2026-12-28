@@ -1,0 +1,249 @@
+"""CLI de pogo-automation.
+
+  py main.py open-gifts                    solo abre regalos (con pin/despin)
+  py main.py send-gifts                    solo envía regalos (pin/despin en los primeros 3)
+  py main.py gifts                         abre y envía en la misma pasada
+  py main.py hearts [--below-cp N]         corazones de compañero recorriendo los BFU
+  py main.py screenshot [-o archivo.png]   guarda una captura del celular
+  py main.py template NOMBRE [--image f]   recorta un template con el mouse
+  py main.py detect [--image f]            muestra qué templates se ven en pantalla
+  py main.py tap X Y                       toque de prueba (coordenadas 0..1)
+  py main.py swipe X1 Y1 X2 Y2 [MS]        swipe de prueba
+
+Opción global: --config config.yaml (default)
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import sys
+import time
+
+import cv2
+import yaml
+
+from pogo.bot import Bot
+from pogo.capture import create_capture
+from pogo.touch import create_touch
+from pogo.vision import Vision
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def load_config(path: str) -> dict:
+    if not os.path.exists(path):
+        sys.exit(f"No existe {path}. Copiá config.example.yaml a config.yaml y editalo.")
+    with open(path, encoding="utf-8") as f:
+        return yaml.safe_load(f) or {}
+
+
+def make_vision(cfg: dict) -> Vision:
+    v = cfg.get("vision", {})
+    return Vision(
+        templates_dir=os.path.join(HERE, v.get("templates_dir", "templates")),
+        reference_width=v.get("reference_width", 1080),
+        default_threshold=v.get("default_threshold", 0.85),
+    )
+
+
+def read_frame(cfg: dict, image: str | None):
+    if image:
+        img = cv2.imread(image)
+        if img is None:
+            sys.exit(f"No pude leer {image}")
+        return img
+    cap = create_capture(cfg["capture"])
+    cap.connect()
+    try:
+        return cap.grab()
+    finally:
+        cap.close()
+
+
+# ------------------------------------------------------------------ comandos
+
+def cmd_open_gifts(cfg: dict, args) -> None:
+    run_gifts(cfg, open_=True, send=False)
+
+
+def cmd_send_gifts(cfg: dict, args) -> None:
+    run_gifts(cfg, open_=False, send=True)
+
+
+def cmd_gifts(cfg: dict, args) -> None:
+    g = cfg.get("gifts", {})
+    run_gifts(cfg, open_=g.get("open", True), send=g.get("send", True))
+
+
+def run_gifts(cfg: dict, open_: bool, send: bool) -> None:
+    from pogo.flows.gifts import GiftRunner
+
+    gifts_cfg = {**cfg.get("gifts", {}), "open": open_, "send": send}
+
+    capture = create_capture(cfg["capture"])
+    touch = create_touch(cfg["touch"])
+    capture.connect()
+    touch.connect()
+    try:
+        bot = Bot(capture, touch, make_vision(cfg), cfg.get("humanize"),
+                  debug_dir=os.path.join(HERE, cfg.get("vision", {}).get("debug_dir", "debug")))
+        stats = GiftRunner(bot, gifts_cfg).run()
+        logging.info("Listo: %s", stats)
+    finally:
+        touch.close()
+        capture.close()
+
+
+def cmd_hearts(cfg: dict, args) -> None:
+    from pogo.flows.hearts import HeartsRunner
+
+    hcfg = dict(cfg.get("hearts", {}))
+    if args.below_cp is not None:
+        hcfg["start_below_cp"] = args.below_cp
+    if args.tag:
+        hcfg["tag"] = args.tag
+    if args.battles is not None:
+        hcfg["battles"] = args.battles
+    if args.max is not None:
+        hcfg["max_buddies"] = args.max
+    capture = create_capture(cfg["capture"])
+    touch = create_touch(cfg["touch"])
+    capture.connect()
+    touch.connect()
+    try:
+        bot = Bot(capture, touch, make_vision(cfg), cfg.get("humanize"),
+                  debug_dir=os.path.join(HERE, cfg.get("vision", {}).get("debug_dir", "debug")))
+        digits_dir = os.path.join(HERE, cfg.get("vision", {}).get("templates_dir", "templates"), "digits")
+        stats = HeartsRunner(bot, hcfg, digits_dir).run()
+        logging.info("Listo: %s", stats)
+    finally:
+        touch.close()
+        capture.close()
+
+
+def cmd_screenshot(cfg: dict, args) -> None:
+    out = args.output or os.path.join(HERE, "screenshots", time.strftime("%Y%m%d-%H%M%S") + ".png")
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    cv2.imwrite(out, read_frame(cfg, None))
+    print(f"Guardado {out}")
+
+
+def cmd_template(cfg: dict, args) -> None:
+    frame = read_frame(cfg, args.image)
+    vision = make_vision(cfg)
+    # Trabajamos sobre la imagen ya reescalada a la resolución de referencia,
+    # que es contra la que se compara en tiempo de ejecución.
+    h, w = frame.shape[:2]
+    ref_w = vision.reference_width
+    frame = cv2.resize(frame, (ref_w, round(h * ref_w / w)), interpolation=cv2.INTER_AREA)
+    H, W = frame.shape[:2]
+
+    scale = min(1.0, 900 / H)  # que entre en el monitor
+    view = cv2.resize(frame, (round(W * scale), round(H * scale)))
+    title = f"Seleccioná '{args.name}' y apretá ENTER (C cancela)"
+    x, y, bw, bh = cv2.selectROI(title, view, showCrosshair=True)
+    cv2.destroyAllWindows()
+    if bw == 0 or bh == 0:
+        sys.exit("Cancelado")
+    x, y, bw, bh = (round(v / scale) for v in (x, y, bw, bh))
+
+    os.makedirs(vision.templates_dir, exist_ok=True)
+    cv2.imwrite(os.path.join(vision.templates_dir, f"{args.name}.png"), frame[y:y + bh, x:x + bw])
+
+    meta_path = os.path.join(vision.templates_dir, "regions.yaml")
+    meta = {}
+    if os.path.exists(meta_path):
+        with open(meta_path, encoding="utf-8") as f:
+            meta = yaml.safe_load(f) or {}
+    entry = meta.get(args.name, {}) or {}
+    if args.anywhere:
+        entry.pop("region", None)
+    else:
+        # Región de búsqueda = el recorte agrandado por un margen.
+        m = args.margin
+        entry["region"] = [
+            round(max(0.0, x / W - m), 3), round(max(0.0, y / H - m), 3),
+            round(min(1.0, (x + bw) / W + m), 3), round(min(1.0, (y + bh) / H + m), 3),
+        ]
+    meta[args.name] = entry
+    with open(meta_path, "w", encoding="utf-8") as f:
+        yaml.safe_dump(meta, f, sort_keys=True)
+    print(f"Template '{args.name}' guardado ({bw}x{bh}px) región={entry.get('region', 'toda la pantalla')}")
+
+
+def cmd_detect(cfg: dict, args) -> None:
+    vision = make_vision(cfg)
+    if not vision.templates:
+        sys.exit("No hay templates todavía (usá el comando 'template').")
+    frame = vision.prepare(read_frame(cfg, args.image))
+    for name in sorted(vision.templates):
+        thr = vision.threshold_for(name)
+        score = vision.best_score(frame, name)
+        mark = "SI" if score >= thr else "  "
+        print(f"[{mark}] {name:<22} score={score:.3f} umbral={thr:.2f}")
+
+
+def cmd_tap(cfg: dict, args) -> None:
+    with create_touch(cfg["touch"]) as t:
+        t.tap(args.x, args.y)
+    print("OK")
+
+
+def cmd_swipe(cfg: dict, args) -> None:
+    with create_touch(cfg["touch"]) as t:
+        t.swipe(args.x1, args.y1, args.x2, args.y2, args.ms)
+    print("OK")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="Automatización de Pokémon GO")
+    p.add_argument("--config", default=os.path.join(HERE, "config.yaml"))
+    p.add_argument("-v", "--verbose", action="store_true")
+    # -v también después del comando (main.py gifts -v); SUPPRESS para no pisar el global
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("-v", "--verbose", action="store_true", default=argparse.SUPPRESS)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("open-gifts", parents=[common], help="solo abrir regalos")
+    sub.add_parser("send-gifts", parents=[common], help="solo enviar regalos")
+    sub.add_parser("gifts", parents=[common], help="abrir y enviar en la misma pasada")
+
+    s = sub.add_parser("hearts", parents=[common], help="corazones de compañero (lista BFU)")
+    s.add_argument("--below-cp", type=int, help="retomar: solo compañeros con PC menor a este")
+    s.add_argument("--tag", help="etiqueta a recorrer (default: la de config, BFU)")
+    s.add_argument("--battles", type=int, help="batallas por compañero (default 3)")
+    s.add_argument("--max", type=int, help="cuántos compañeros atender como máximo")
+
+    s = sub.add_parser("screenshot", parents=[common], help="guardar captura")
+    s.add_argument("-o", "--output")
+
+    s = sub.add_parser("template", parents=[common], help="recortar un template")
+    s.add_argument("name")
+    s.add_argument("--image", help="usar una imagen en vez de capturar")
+    s.add_argument("--margin", type=float, default=0.05, help="margen de la región de búsqueda (0..1)")
+    s.add_argument("--anywhere", action="store_true", help="buscar en toda la pantalla")
+
+    s = sub.add_parser("detect", parents=[common], help="diagnóstico de templates")
+    s.add_argument("--image")
+
+    s = sub.add_parser("tap", parents=[common], help="toque de prueba")
+    s.add_argument("x", type=float)
+    s.add_argument("y", type=float)
+
+    s = sub.add_parser("swipe", parents=[common], help="swipe de prueba")
+    for n in ("x1", "y1", "x2", "y2"):
+        s.add_argument(n, type=float)
+    s.add_argument("ms", type=int, nargs="?", default=300)
+
+    args = p.parse_args()
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s", datefmt="%H:%M:%S")
+    cfg = load_config(args.config)
+    {"open-gifts": cmd_open_gifts, "send-gifts": cmd_send_gifts, "gifts": cmd_gifts, "hearts": cmd_hearts, "screenshot": cmd_screenshot, "template": cmd_template,
+     "detect": cmd_detect, "tap": cmd_tap, "swipe": cmd_swipe}[args.cmd](cfg, args)
+
+
+if __name__ == "__main__":
+    main()
