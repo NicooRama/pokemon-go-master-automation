@@ -1,7 +1,7 @@
 """Lectura de números chicos (los PC de las grillas de Pokémon) sin OCR externo.
 
 Los dígitos se comparan contra plantillas binarias de 0-9 sacadas de capturas
-reales (templates/digits/<d>.png). El texto de los PC es gris oscuro sobre
+reales (profiles/<perfil>/templates/digits/<d>.png). El texto de los PC es gris oscuro sobre
 fondo claro: se binariza por oscuridad, se separan los caracteres por
 componentes conexas y se descartan las letras "CP" (más bajas que los dígitos).
 """

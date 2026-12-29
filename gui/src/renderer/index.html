@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' pogo-capture:" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' pogo-capture: pogo-profile:" />
   <title>PoGo Automation</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -16,6 +16,16 @@
       <ul id="device-list" class="device-list"></ul>
       <p id="device-error" class="error" hidden></p>
       <button id="open-pair" class="secondary full">＋ Emparejar / conectar</button>
+    </section>
+
+    <section>
+      <h2>Pantalla</h2>
+      <label class="field">
+        <span>Perfil de pantalla (templates y posiciones)</span>
+        <select id="profile"></select>
+      </label>
+      <p id="profile-info" class="muted small"></p>
+      <button id="open-trainer" class="secondary full">Entrenar nueva pantalla…</button>
     </section>
 
     <section>
@@ -116,6 +126,45 @@
     </form>
   </dialog>
 
+  <dialog id="trainer" class="trainer">
+    <div class="tr-top">
+      <h2>Entrenar pantalla</h2>
+      <select id="tr-profile"></select>
+      <span id="tr-progress" class="muted small"></span>
+      <span class="tr-spacer"></span>
+      <div id="tr-new" class="tr-new">
+        <input id="tr-new-name" placeholder="Nombre (p. ej. Samsung A54)" />
+        <select id="tr-new-base" title="Perfil base: de ahí salen las referencias y lo que no entrenes"></select>
+        <button id="tr-new-create" class="small">Crear perfil</button>
+      </div>
+      <button id="tr-delete" class="secondary small danger">Borrar perfil</button>
+      <button id="tr-close" class="secondary small">Cerrar</button>
+    </div>
+    <div class="tr-body">
+      <nav id="tr-screens" class="tr-screens"></nav>
+      <section class="tr-work">
+        <div class="tr-toolbar">
+          <button id="tr-shot">📷 Capturar del celular</button>
+          <button id="tr-save" class="green" disabled>Guardar pantalla</button>
+          <button id="tr-check" class="secondary small" disabled>Probar</button>
+          <span id="tr-msg" class="muted small"></span>
+        </div>
+        <div class="tr-canvas-wrap"><canvas id="tr-canvas"></canvas>
+          <p id="tr-empty" class="muted tr-empty">Poné el celular en la pantalla que muestra la referencia y tocá <b>Capturar</b>.</p>
+        </div>
+      </section>
+      <aside class="tr-side">
+        <div id="tr-title" class="tr-title"></div>
+        <p id="tr-how" class="tr-how"></p>
+        <div class="tr-ref-wrap"><canvas id="tr-ref"></canvas></div>
+        <div class="muted small">Referencia (<span id="tr-ref-name"></span>). Elegí un elemento y marcalo en tu captura:
+          recuadro = arrastrar, punto = clic, deslizamiento = arrastrar del inicio al final.</div>
+        <ul id="tr-items" class="tr-items"></ul>
+      </aside>
+    </div>
+  </dialog>
+
   <script src="app.js"></script>
+  <script src="trainer.js"></script>
 </body>
 </html>

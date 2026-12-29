@@ -38,7 +38,7 @@ class Runner extends EventEmitter {
     this.emit('log', { time: new Date().toTimeString().slice(0, 8), level, source, text });
   }
 
-  async start({ serial, touch, verbose, continueOnError, queue }) {
+  async start({ serial, touch, profile, verbose, continueOnError, queue }) {
     if (this.proc || this.state !== 'idle') throw new Error('Ya hay algo corriendo');
     if (!queue || !queue.length) throw new Error('No hay programas en la cola');
     this.queue = queue;
@@ -50,7 +50,7 @@ class Runner extends EventEmitter {
       const item = queue[this.index];
       this.emit('status', this.status());
       this.log('INFO', `▶ [${this.index + 1}/${queue.length}] ${item.label}`);
-      const code = await this.runOne(item, { serial, touch, verbose });
+      const code = await this.runOne(item, { serial, touch, profile, verbose });
       if (this.stopRequested) break;
       if (code === 0) {
         this.log('INFO', `✔ ${item.label} terminó`);
@@ -69,9 +69,10 @@ class Runner extends EventEmitter {
     this.setState('idle');
   }
 
-  runOne(item, { serial, touch, verbose }) {
+  runOne(item, { serial, touch, profile, verbose }) {
     const args = ['-u', 'main.py', '--control-stdin'];
     if (serial) args.push('--serial', serial);
+    if (profile) args.push('--profile', profile);
     if (touch) args.push('--touch', touch);
     if (verbose) args.push('-v');
     args.push(item.command, ...(item.args || []));
@@ -174,4 +175,4 @@ class Runner extends EventEmitter {
   }
 }
 
-module.exports = { Runner, HOST_DIR };
+module.exports = { Runner, HOST_DIR, pythonPath };

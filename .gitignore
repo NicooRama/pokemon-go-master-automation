@@ -9,3 +9,4 @@ firmware/.vscode/
 gui/node_modules/
 host/data/
 host/captures/
+host/profiles/*/shots/

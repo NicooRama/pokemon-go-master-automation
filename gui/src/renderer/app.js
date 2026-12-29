@@ -9,7 +9,7 @@ const PROGRAMS = [
   {
     command: 'hearts',
     label: 'Corazones de compañero',
-    desc: 'Recorre los BFU (necesita toques por ADB)',
+    desc: 'Recorre los BFU',
     options: [
       { key: 'below-cp', label: 'PC menor a', type: 'number', placeholder: 'todos' },
       { key: 'battles', label: 'Batallas', type: 'number', placeholder: '3' },
@@ -20,7 +20,7 @@ const PROGRAMS = [
   {
     command: 'pvp',
     label: 'Evaluar para PvP',
-    desc: 'Lee IV y renombra los aptos (S2-99.5%); necesita toques por ADB',
+    desc: 'Lee IV y renombra los aptos (S2-99.5%)',
     options: [
       { key: 'search', label: 'Búsqueda', type: 'text', placeholder: 'age0' },
       { key: 'min-percent', label: '% mínimo', type: 'number', placeholder: '99' },
@@ -45,6 +45,9 @@ const saved = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
 const state = {
   devices: [],
   serial: saved.serial || null,
+  profile: saved.profile || null,
+  profiles: [],
+  totalScreens: 0,
   selected: saved.selected || {},   // { command: true }
   values: saved.values || {},       // { command: { opción: valor } }
   running: [],                      // comandos de la corrida actual, en orden
@@ -58,6 +61,7 @@ $('verbose').checked = saved.verbose ?? true;
 function persist() {
   localStorage.setItem(STORE_KEY, JSON.stringify({
     serial: state.serial,
+    profile: state.profile,
     selected: state.selected,
     values: state.values,
     touch: $('touch').value,
@@ -131,6 +135,39 @@ function estadoLegible(s) {
 
 $('refresh-devices').addEventListener('click', refreshDevices);
 setInterval(() => { if (!document.hidden) refreshDevices(); }, 4000);
+
+// ------------------------------------------------------- perfil de pantalla
+
+async function refreshProfiles() {
+  const r = await api.profiles.list();
+  if (!r.ok) {
+    $('profile-info').textContent = r.error;
+    return;
+  }
+  state.profiles = r.profiles;
+  state.totalScreens = r.total_screens;
+  if (!state.profiles.some((p) => p.id === state.profile)) state.profile = r.default;
+  const sel = $('profile');
+  sel.replaceChildren(...state.profiles.map((p) => el('option', { value: p.id }, p.name)));
+  sel.value = state.profile;
+  renderProfileInfo();
+}
+
+function renderProfileInfo() {
+  const p = state.profiles.find((x) => x.id === state.profile);
+  if (!p) return;
+  const d = p.device || {};
+  const size = d.width ? `${d.width}×${d.height}` : '';
+  const base = p.based_on ? ` · lo que falta sale de ${p.based_on}` : '';
+  $('profile-info').textContent =
+    `${[d.model, size].filter(Boolean).join(' · ')} — ${p.trained}/${state.totalScreens} pantallas entrenadas${base}`;
+}
+
+$('profile').addEventListener('change', (ev) => {
+  state.profile = ev.target.value;
+  persist();
+  renderProfileInfo();
+});
 
 // ---------------------------------------------------------------- emparejar
 
@@ -284,7 +321,7 @@ function renderControls() {
   $('btn-pause').disabled = !['running', 'pausing', 'paused'].includes(s);
   $('btn-pause').textContent = s === 'paused' || s === 'pausing' ? '▶ RESUME' : '❚❚ PAUSE';
   $('btn-stop').disabled = s === 'idle' || s === 'stopping';
-  ['touch'].forEach((id) => { $(id).disabled = s !== 'idle'; });
+  ['touch', 'profile', 'open-trainer'].forEach((id) => { $(id).disabled = s !== 'idle'; });
 
   let text = STATUS_TEXT[s] || s;
   if (s !== 'idle' && state.run.index >= 0) text += ` · ${state.run.index + 1}/${state.run.total}`;
@@ -299,6 +336,7 @@ $('btn-run').addEventListener('click', () => {
   api.run.start({
     serial: state.serial,
     touch: $('touch').value || null,
+    profile: state.profile,
     verbose: $('verbose').checked,
     continueOnError: $('continue-on-error').checked,
     queue,
@@ -426,6 +464,7 @@ setInterval(() => { if (!document.hidden && busy()) refreshCaptures(); }, 5000);
 
 renderQueue();
 renderControls();
+refreshProfiles();
 refreshDevices();
 refreshCaptures();
 api.run.status().then((s) => { state.run = s; renderControls(); });

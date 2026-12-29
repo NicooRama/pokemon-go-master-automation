@@ -23,6 +23,10 @@ contextBridge.exposeInMainWorld('api', {
     onLog: on('run:log'),
     onStatus: on('run:status'),
   },
+  profiles: {
+    list: () => ipcRenderer.invoke('profiles:list'),
+  },
+  train: (opts) => ipcRenderer.invoke('train:run', opts),
   captures: {
     list: () => ipcRenderer.invoke('captures:list'),
     remove: (file) => ipcRenderer.invoke('captures:delete', file),

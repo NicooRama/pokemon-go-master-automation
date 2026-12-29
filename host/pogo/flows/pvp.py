@@ -52,6 +52,63 @@ class StopRun(Exception):
     pass
 
 
+def _bar_run(row: np.ndarray, start: int, gap: int) -> tuple[int, int] | None:
+    """Tramo de barra que arranca cerca de `start`: píxeles de barra seguidos, tolerando
+    los huecos blancos entre los 3 segmentos (hasta `gap` píxeles)."""
+    idx = np.flatnonzero(row[max(0, start - gap):start + 2 * gap])
+    if not len(idx):
+        return None
+    a = max(0, start - gap) + int(idx[0])
+    end, miss = a, 0
+    for x in range(a, len(row)):
+        if row[x]:
+            end, miss = x, 0
+        else:
+            miss += 1
+            if miss > gap:
+                break
+    return a, end + 1
+
+
+def read_bars(frame: np.ndarray, label_box: tuple[int, int, int, int]) -> tuple[int, int, int]:
+    """IV de las 3 barras de la tasación, sin posiciones fijas: debajo del texto "Attack"
+    busca las 3 primeras franjas de barra que arrancan alineadas con el texto (relleno de
+    color + gris vacío) y en cada una mide la fracción coloreada. Sirve para cualquier pantalla."""
+    H, W = frame.shape[:2]
+    lx, ly, lw, lh = label_box
+    y0, y1 = ly + lh // 2, min(H, ly + lh * 9)
+    hsv = cv2.cvtColor(frame[y0:y1], cv2.COLOR_BGR2HSV)
+    s, v = hsv[..., 1].astype(int), hsv[..., 2].astype(int)
+    filled = s > 80
+    empty = (s < 40) & (v > 180) & (v < 240)
+    bar = filled | empty
+    gap = max(4, int(0.015 * W))
+    min_len = 0.2 * W                      # una barra ocupa ~1/3 del ancho; el texto mucho menos
+    runs = []
+    for r in range(bar.shape[0]):
+        run = _bar_run(bar[r], lx, gap)
+        runs.append(run if run and run[1] - run[0] >= min_len else None)
+    bands, start = [], None
+    for i, run in enumerate(runs + [None]):
+        if run and start is None:
+            start = i
+        elif not run and start is not None:
+            if i - start >= 3:
+                bands.append((start, i))
+            start = None
+    if len(bands) < 3:
+        raise NotFound(f"No encontré las 3 barras de IV ({len(bands)} franjas)")
+    out = []
+    for a, b2 in bands[:3]:
+        vals = []
+        for r in range(a + (b2 - a) // 4, b2 - (b2 - a) // 4 or b2):
+            x0, x1 = runs[r]
+            f, e = int(filled[r, x0:x1].sum()), int(empty[r, x0:x1].sum())
+            vals.append(15 * f / max(1, f + e))
+        out.append(int(round(float(np.median(vals)))))
+    return out[0], out[1], out[2]
+
+
 @dataclass
 class PvpStats:
     seen: int = 0
@@ -113,9 +170,6 @@ class PvpRunner:
         self.r_cp = c.get("cp_region", [0.3, 0.04, 0.7, 0.1])
         self.r_name = c.get("name_region", [0.12, 0.385, 0.88, 0.44])
         self.r_body = c.get("body_region", [0.03, 0.44, 0.97, 0.88])
-        # Barras de tasación: desplazamiento vertical desde el texto "Attack" (px en 1080 de ancho).
-        self.bar_dy = c.get("bar_offsets", [44, 142, 240])
-        self.bar_x = c.get("bar_x", [118, 515])
         self.pokedex = pvp.Pokedex(pokedex_path)
         self.ocr = WindowsOcr(c.get("ocr_language", "en-US"))
         self.stats = PvpStats()
@@ -169,20 +223,7 @@ class PvpRunner:
         b.sleep(0.6)                 # las barras se llenan con una animación
         m = b.find(T_APPRAISE) or m
         self._appraisal_frame = b.frame.copy()     # PC, nombre y barras a la vista (para --capture)
-        hsv = cv2.cvtColor(b.frame, cv2.COLOR_BGR2HSV)
-        y0 = m.box[1] + m.box[3] // 2
-        out = []
-        for dy in self.bar_dy:
-            y = y0 + dy
-            row = hsv[y - 3:y + 4, self.bar_x[0]:self.bar_x[1]]
-            s = np.median(row[..., 1], axis=0)
-            v = np.median(row[..., 2], axis=0)
-            filled = int((s > 80).sum())
-            empty = int(((s < 40) & (v > 180) & (v < 240)).sum())
-            if filled + empty < 200:
-                raise NotFound(f"No encontré la barra de IV (y={y})")
-            out.append(int(round(15 * filled / (filled + empty))))
-        return out[0], out[1], out[2]
+        return read_bars(b.frame, m.box)
 
     # ---------------------------------------------------------- navegación
 
@@ -397,7 +438,7 @@ class PvpRunner:
         if missing:
             raise SystemExit(f"Faltan templates: {', '.join(missing)}")
         if not getattr(self.bot.touch, "supports_keyboard", False):
-            raise SystemExit("Este programa necesita escribir texto: usá touch.backend: adb")
+            raise SystemExit("Este programa necesita escribir texto: usá touch.backend adb o esp32")
 
     def run(self) -> PvpStats:
         self.check_ready()

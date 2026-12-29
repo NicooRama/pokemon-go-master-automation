@@ -1,7 +1,13 @@
-// ESP32-S3 como pantalla táctil Bluetooth (BLE HID digitizer) para Android.
+// ESP32-S3 como pantalla táctil + teclado Bluetooth (BLE HID) para Android.
 //
 // El celular la ve como un touchscreen externo: cada toque llega con
 // coordenadas ABSOLUTAS, así que no hace falta ADB ni modo desarrollador.
+// En el mismo dispositivo hay un teclado (para escribir búsquedas y apodos) y
+// un control "consumer" para la tecla Atrás de Android (AC Back).
+//
+// Si ya estaba emparejada con una versión anterior (solo touchscreen), en el
+// celular hay que "Olvidar" PoGo Touch y volver a vincularla: Android guarda el
+// descriptor HID del primer emparejamiento.
 //
 // Protocolo por serial (115200, una orden por línea). Coordenadas en 0..10000
 // (0,0 = esquina superior izquierda de la pantalla, 10000,10000 = inferior derecha):
@@ -13,6 +19,9 @@
 //   DOWN x y                   -> OK      (apoya el dedo)
 //   MOVE x y                   -> OK      (mueve el dedo apoyado)
 //   UP                         -> OK      (levanta el dedo)
+//   TEXT texto                 -> OK      (escribe el resto de la línea, ASCII, distribución US)
+//   KEY nombre                 -> OK      (ENTER, BACKSPACE, DELETE, END, HOME, ESC, TAB,
+//                                          LEFT, RIGHT, UP, DOWN, BACK)
 //
 // Errores: "ERR <motivo>".
 
@@ -23,6 +32,8 @@
 static const char *DEVICE_NAME = "PoGo Touch";
 static const uint8_t REPORT_ID = 1;
 static const uint8_t FEATURE_ID = 2;
+static const uint8_t KEYBOARD_ID = 3;
+static const uint8_t CONSUMER_ID = 4;
 static const uint16_t LOGICAL_MAX = 10000;   // escala del protocolo serial
 static const uint16_t HID_MAX = 32767;       // escala del descriptor
 
@@ -71,12 +82,54 @@ static const uint8_t REPORT_MAP[] = {
     0x09, 0x55,             //   Usage (Contact Count Maximum)
     0x25, 0x01,             //   Logical Maximum (1)
     0xB1, 0x02,             //   Feature (Data,Var,Abs)
+    0xC0,                   // End Collection
+
+    // Teclado: [modificadores][reservado][6 teclas]
+    0x05, 0x01,             // Usage Page (Generic Desktop)
+    0x09, 0x06,             // Usage (Keyboard)
+    0xA1, 0x01,             // Collection (Application)
+    0x85, KEYBOARD_ID,      //   Report ID (3)
+    0x05, 0x07,             //   Usage Page (Keyboard)
+    0x19, 0xE0,             //   Usage Minimum (Left Control)
+    0x29, 0xE7,             //   Usage Maximum (Right GUI)
+    0x15, 0x00,             //   Logical Minimum (0)
+    0x25, 0x01,             //   Logical Maximum (1)
+    0x75, 0x01,             //   Report Size (1)
+    0x95, 0x08,             //   Report Count (8)
+    0x81, 0x02,             //   Input (Data,Var,Abs)  modificadores
+    0x75, 0x08,             //   Report Size (8)
+    0x95, 0x01,             //   Report Count (1)
+    0x81, 0x01,             //   Input (Cnst)          reservado
+    0x75, 0x08,             //   Report Size (8)
+    0x95, 0x06,             //   Report Count (6)
+    0x15, 0x00,             //   Logical Minimum (0)
+    0x25, 0x65,             //   Logical Maximum (101)
+    0x05, 0x07,             //   Usage Page (Keyboard)
+    0x19, 0x00,             //   Usage Minimum (0)
+    0x29, 0x65,             //   Usage Maximum (101)
+    0x81, 0x00,             //   Input (Data,Array)    teclas
+    0xC0,                   // End Collection
+
+    // Consumer control: una tecla (AC Back = 0x0224 -> KEYCODE_BACK en Android)
+    0x05, 0x0C,             // Usage Page (Consumer)
+    0x09, 0x01,             // Usage (Consumer Control)
+    0xA1, 0x01,             // Collection (Application)
+    0x85, CONSUMER_ID,      //   Report ID (4)
+    0x15, 0x00,             //   Logical Minimum (0)
+    0x26, 0xFF, 0x03,       //   Logical Maximum (1023)
+    0x19, 0x00,             //   Usage Minimum (0)
+    0x2A, 0xFF, 0x03,       //   Usage Maximum (1023)
+    0x75, 0x10,             //   Report Size (16)
+    0x95, 0x01,             //   Report Count (1)
+    0x81, 0x00,             //   Input (Data,Array)
     0xC0                    // End Collection
 };
 
 static NimBLEServer *server = nullptr;
 static NimBLEHIDDevice *hid = nullptr;
 static NimBLECharacteristic *inputReport = nullptr;
+static NimBLECharacteristic *keyboardReport = nullptr;
+static NimBLECharacteristic *consumerReport = nullptr;
 
 static bool fingerDown = false;
 static uint16_t lastX = 0, lastY = 0;
@@ -144,6 +197,82 @@ static void doSwipe(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2, uint32_t
   touchUp();  // se levanta sin pausa: mantiene la inercia (como en pokemon-go-arduino)
 }
 
+// ----------------------------------------------------------------- teclado
+
+static const uint8_t MOD_SHIFT = 0x02;
+static const uint32_t KEY_MS = 12;   // tecla apretada / entre teclas
+
+static void sendKey(uint8_t mod, uint8_t usage) {
+  uint8_t report[8] = {mod, 0, usage, 0, 0, 0, 0, 0};
+  keyboardReport->setValue(report, sizeof(report));
+  keyboardReport->notify();
+  delay(KEY_MS);
+  uint8_t up[8] = {0};
+  keyboardReport->setValue(up, sizeof(up));
+  keyboardReport->notify();
+  delay(KEY_MS);
+}
+
+static void sendConsumer(uint16_t usage) {
+  uint8_t report[2] = {(uint8_t)(usage & 0xFF), (uint8_t)(usage >> 8)};
+  consumerReport->setValue(report, sizeof(report));
+  consumerReport->notify();
+  delay(40);
+  uint8_t up[2] = {0, 0};
+  consumerReport->setValue(up, sizeof(up));
+  consumerReport->notify();
+  delay(KEY_MS);
+}
+
+// ASCII -> (modificador, usage) en distribución US. false si no se puede escribir.
+static bool asciiToHid(char ch, uint8_t &mod, uint8_t &usage) {
+  static const char *SHIFT_DIGITS = ")!@#$%^&*(";   // shift + 0..9
+  // Usages 0x2D..0x38 (0x32 es "#" de teclados no US: sin uso).
+  static const char PLAIN[12] = {'-', '=', '[', ']', '\\', 0, ';', '\'', '`', ',', '.', '/'};
+  static const char SHIFTED[12] = {'_', '+', '{', '}', '|', 0, ':', '"', '~', '<', '>', '?'};
+  mod = 0;
+  if (ch >= 'a' && ch <= 'z') { usage = 0x04 + (ch - 'a'); return true; }
+  if (ch >= 'A' && ch <= 'Z') { mod = MOD_SHIFT; usage = 0x04 + (ch - 'A'); return true; }
+  if (ch >= '1' && ch <= '9') { usage = 0x1E + (ch - '1'); return true; }
+  if (ch == '0') { usage = 0x27; return true; }
+  if (ch == ' ') { usage = 0x2C; return true; }
+  for (int d = 0; d < 10; d++) {
+    if (SHIFT_DIGITS[d] == ch) { mod = MOD_SHIFT; usage = d == 0 ? 0x27 : 0x1E + d - 1; return true; }
+  }
+  for (int i = 0; i < 12; i++) {
+    if (!PLAIN[i]) continue;
+    if (PLAIN[i] == ch) { usage = 0x2D + i; return true; }
+    if (SHIFTED[i] == ch) { mod = MOD_SHIFT; usage = 0x2D + i; return true; }
+  }
+  return false;
+}
+
+static bool typeText(const String &text) {
+  for (unsigned i = 0; i < text.length(); i++) {
+    uint8_t mod, usage;
+    if (!asciiToHid(text[i], mod, usage)) return false;
+  }
+  for (unsigned i = 0; i < text.length(); i++) {
+    uint8_t mod, usage;
+    asciiToHid(text[i], mod, usage);
+    sendKey(mod, usage);
+  }
+  return true;
+}
+
+static bool pressNamedKey(String name) {
+  name.toUpperCase();
+  struct { const char *name; uint8_t usage; } keys[] = {
+      {"ENTER", 0x28}, {"ESC", 0x29}, {"BACKSPACE", 0x2A}, {"TAB", 0x2B}, {"HOME", 0x4A},
+      {"DELETE", 0x4C}, {"END", 0x4D}, {"RIGHT", 0x4F}, {"LEFT", 0x50}, {"DOWN", 0x51}, {"UP", 0x52},
+  };
+  if (name == "BACK") { sendConsumer(0x0224); return true; }
+  for (auto &k : keys) {
+    if (name == k.name) { sendKey(0, k.usage); return true; }
+  }
+  return false;
+}
+
 // ---------------------------------------------------------------- comandos
 
 static void handleLine(String line) {
@@ -161,6 +290,21 @@ static void handleLine(String line) {
   if (c == "STATUS") { Serial.println(isConnected() ? "CONNECTED" : "DISCONNECTED"); return; }
 
   if (!isConnected()) { Serial.println("ERR not_connected"); return; }
+
+  // TEXT lleva el resto de la línea tal cual (mayúsculas, símbolos y espacios internos).
+  if (c == "TEXT") {
+    int sp = line.indexOf(' ');
+    String text = sp < 0 ? String("") : line.substring(sp + 1);
+    Serial.println(typeText(text) ? "OK" : "ERR bad_char");
+    return;
+  }
+  if (c == "KEY") {
+    int sp = line.indexOf(' ');
+    String name = sp < 0 ? String("") : line.substring(sp + 1);
+    name.trim();
+    Serial.println(pressNamedKey(name) ? "OK" : "ERR bad_key");
+    return;
+  }
 
   if (c == "TAP" && args >= 2) {
     doTap(clampCoord(a[0]), clampCoord(a[1]), args >= 3 ? (uint32_t)a[2] : 60);
@@ -194,6 +338,8 @@ void setup() {
 
   hid = new NimBLEHIDDevice(server);
   inputReport = hid->inputReport(REPORT_ID);
+  keyboardReport = hid->inputReport(KEYBOARD_ID);
+  consumerReport = hid->inputReport(CONSUMER_ID);
   // Contact Count Maximum = 1. Android lo lee al conectar (GET_REPORT).
   static uint8_t contactCountMax = 1;
   hid->featureReport(FEATURE_ID)->setValue(&contactCountMax, 1);
@@ -205,7 +351,7 @@ void setup() {
   hid->setBatteryLevel(100);
 
   NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
-  adv->setAppearance(0x03C0);  // Generic HID
+  adv->setAppearance(0x03C1);  // HID Keyboard (igual se usa también como touchscreen)
   adv->addServiceUUID(hid->hidService()->getUUID());
   adv->setScanResponse(true);
   adv->start();
@@ -220,7 +366,7 @@ void loop() {
     if (ch == '\n' || ch == '\r') {
       if (buffer.length()) handleLine(buffer);
       buffer = "";
-    } else if (buffer.length() < 64) {
+    } else if (buffer.length() < 200) {
       buffer += ch;
     }
   }

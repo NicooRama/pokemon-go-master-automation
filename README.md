@@ -2,7 +2,7 @@
 
 Automatización de Pokémon GO: la PC mira la pantalla del celular, reconoce en
 qué pantalla está el juego y decide qué tocar. Los toques salen por ADB o por
-una ESP32-S3 que el celular ve como una pantalla táctil Bluetooth.
+una ESP32-S3 que el celular ve como una pantalla táctil + teclado Bluetooth.
 
 ```
 Celular ──captura (adb / scrcpy / capturadora)──▶ PC (Python + OpenCV)
@@ -11,7 +11,7 @@ Celular ──captura (adb / scrcpy / capturadora)──▶ PC (Python + OpenCV)
 ```
 
 ```
-firmware/   ESP32-S3: touchscreen BLE HID controlado por serial (PlatformIO)
+firmware/   ESP32-S3: touchscreen + teclado BLE HID controlado por serial (PlatformIO)
 host/       Programa de la PC
   main.py               CLI
   pogo/touch/           backends de toque: esp32, adb (intercambiables)
@@ -24,7 +24,10 @@ host/       Programa de la PC
   pogo/pvp.py           rankings PvP (stats de pokemon-go-api)
   pogo/ocr.py           OCR de Windows (nombre, PC, PS, caramelo)
   pogo/digits.py        lector de PC (OCR por plantillas de dígitos)
-  templates/            recortes de pantalla (ver templates/README.md)
+  pogo/profiles.py      perfiles de pantalla (un celular = un perfil)
+  pogo/trainer.py       entrenar un perfil nuevo (lo usa la interfaz)
+  pogo/train_manifest.py  qué templates y posiciones tiene cada pantalla del juego
+  profiles/<id>/        templates + coordenadas de cada celular (ver profiles/README.md)
 ```
 
 ## 1. Programa de la PC
@@ -48,11 +51,17 @@ copy config.example.yaml config.yaml
    ```
    Si no entra en modo de flasheo: mantené **BOOT**, apretá **RESET** y soltá BOOT.
 3. En el celular: Ajustes > Bluetooth > vincular **"PoGo Touch"**.
-4. Poné el puerto COM en `config.yaml` (`touch.esp32.port`) y probá:
+   Si ya estaba vinculada con un firmware anterior (sin teclado), primero
+   **Olvidala** y volvé a vincularla: Android guarda el descriptor del primer emparejamiento.
+4. El teclado escribe con distribución **US**: en Ajustes > Sistema > Idioma >
+   Teclado físico > PoGo Touch elegí *English (US)* (si no, `&`, `-` o `%` salen cambiados).
+5. Poné el puerto COM en `config.yaml` (`touch.esp32.port`) y probá:
    ```powershell
    cd host
    .venv\Scripts\python main.py tap 0.5 0.5        # toca el centro
    .venv\Scripts\python main.py swipe 0.5 0.8 0.5 0.2
+   .venv\Scripts\python main.py type "BFU&cp-100"  # escribe (con un campo de texto abierto)
+   .venv\Scripts\python main.py key back           # tecla Atrás (también enter, del, move_end)
    ```
    Para cambiar a ADB: `touch.backend: adb` en la config. El resto no cambia.
 
@@ -72,6 +81,12 @@ La pantalla del celular tiene que estar encendida y desbloqueada: con la
 pantalla bloqueada el video llega negro.
 
 ## 4. Templates y ejecución
+
+Los templates y las posiciones de cada celular están en un **perfil de pantalla**
+(`host/profiles/<id>/`). El que viene armado es `moto_g85` (moto g85 5G, 1080×2400).
+Para otro celular, entrenalo desde la interfaz (**Pantalla → Entrenar nueva
+pantalla…**, ver [host/profiles/README.md](host/profiles/README.md)) y elegilo en
+*Pantalla* o con `--profile ID` (default: `profile` de `config.yaml`).
 
 ```powershell
 .venv\Scripts\python main.py screenshot                 # o guardá tus capturas en host\screenshots\
@@ -113,8 +128,8 @@ Opciones: `--tag` (otra etiqueta), `--battles N`, y en `config.yaml` la sección
 
 Limitaciones:
 - No acaricia ("Jugar juntos"): las caricias simuladas no dan el corazón.
-- Necesita `touch.backend: adb`: escribe en el buscador y usa la tecla Atrás
-  para rendirse. La ESP32 todavía no tiene teclado.
+- Escribe en el buscador y usa la tecla Atrás para rendirse: anda con ADB o con
+  la ESP32 (firmware con teclado).
 - Con AR desactivado en el juego.
 - Si un paso se traba (un cartel que llega tarde, un toque perdido), vuelve al
   mapa y lo reintenta (`hearts.step_retries`). Con `capture.backend: scrcpy`
@@ -156,7 +171,7 @@ Reglas (sección `pvp:` de `config.yaml`):
 
 Los stats salen de [pokemon-go-api](https://pokemon-go-api.github.io/pokemon-go-api/)
 y quedan en caché en `host\data\pokedex.json` (se actualizan cada 14 días).
-Necesita ADB para escribir el nombre y el idioma inglés del OCR de Windows
+Escribe el nombre por ADB o con el teclado de la ESP32, y necesita el idioma inglés del OCR de Windows
 (viene instalado si Windows está en inglés o se agrega en Idioma).
 
 ## 5. Interfaz gráfica (Electron)
@@ -178,8 +193,12 @@ crea el acceso directo **PoGo Automation** en el Escritorio y en el menú Inicio
 - **RUN / PAUSE / STOP**: la pausa es cooperativa: el programa se frena antes del
   próximo toque o captura y los timeouts no corren mientras está en pausa. STOP corta
   la cola; si en 8 s no terminó solo, se mata el proceso (y su scrcpy).
+- **Pantalla**: el perfil de pantalla con el que se corre (`--profile`).
+  **Entrenar nueva pantalla…** abre el asistente para un celular nuevo: por cada
+  pantalla del juego captura el celular, sugiere templates y posiciones a partir del
+  perfil base y deja corregirlos con el mouse.
 - **Logs**: la salida de `main.py` en vivo, coloreada por nivel.
 
 Por dentro corre `host\.venv\Scripts\python.exe main.py --control-stdin --serial <dispositivo> <programa>`
-(`POGO_PYTHON` y `ADB` cambian los ejecutables). `--serial`, `--touch` y
+(`POGO_PYTHON` y `ADB` cambian los ejecutables). `--serial`, `--touch`, `--profile` y
 `--control-stdin` también sirven desde la consola.

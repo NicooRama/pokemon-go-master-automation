@@ -450,9 +450,9 @@ class HeartsRunner:
         if missing:
             raise SystemExit(f"Faltan templates: {', '.join(missing)}")
         if not self.digits.ready:
-            raise SystemExit("Faltan los dígitos en templates/digits/ (0.png ... 9.png)")
+            raise SystemExit("Faltan los dígitos en profiles/<perfil>/templates/digits/ (0.png ... 9.png)")
         if not getattr(self.bot.touch, "supports_keyboard", False):
-            raise SystemExit("Este programa necesita escribir texto y la tecla Atrás: usá touch.backend: adb")
+            raise SystemExit("Este programa necesita escribir texto y la tecla Atrás: usá touch.backend adb o esp32")
 
     def run(self) -> HeartStats:
         self.check_ready()

@@ -1,14 +1,57 @@
-# Templates
+# Perfiles de pantalla
 
-Cada template es un recorte PNG de algo que identifica una pantalla o un botón.
-Se generan con:
+Todo lo que depende del celular (templates y coordenadas) vive en un perfil:
 
 ```
-py main.py template <nombre>                       # captura del celular en vivo
-py main.py template <nombre> --image captura.png   # desde una captura guardada
+profiles/<id>/
+  profile.yaml   nombre, dispositivo, perfil base, coordenadas, pantallas entrenadas
+  templates/     recortes PNG + regions.yaml (+ digits/ para leer PC)
+  ref/           captura de referencia de cada pantalla entrenada
+  shots/         capturas del entrenamiento (no se versionan)
 ```
 
-El comando guarda `<nombre>.png` y anota en `regions.yaml` la zona de búsqueda.
+`moto_g85` es el perfil original (moto g85 5G, 1080×2400, juego en inglés):
+todos los templates de este proyecto salieron de ese celular. Lo que un perfil
+no tiene se toma de su perfil base (`based_on`), y las coordenadas del perfil
+pisan las de `config.yaml`.
+
+## Entrenar un celular nuevo
+
+En la interfaz: **Pantalla → Entrenar nueva pantalla…**
+
+1. Elegí el celular nuevo en *Dispositivos* y creá un perfil (nombre + perfil base).
+2. Por cada pantalla de la lista: poné el celular en esa pantalla (a la derecha
+   está la referencia y cómo llegar), tocá **Capturar del celular**. Los
+   templates se buscan solos a varias escalas y las posiciones se trasladan
+   desde el perfil base.
+3. Revisá contra la referencia y corregí lo que haga falta: elegí el elemento y
+   arrastrá un recuadro, hacé clic en un punto o arrastrá un deslizamiento
+   del inicio al final. **Guardar pantalla** recorta los templates y pasa a la
+   siguiente. **Probar** verifica que los templates se reconozcan.
+4. Elegí el perfil en *Pantalla* antes de correr los programas (o `--profile ID`).
+
+Solo hace falta entrenar las pantallas de los programas que vayas a usar
+(General + Regalos / Corazones / PvP). Las pantallas están en
+`pogo/train_manifest.py`. Las variantes (`nombre__<pantalla>.png`) son
+opcionales.
+
+Por línea de comandos (JSON, lo que usa la interfaz):
+
+```
+py main.py profiles
+py main.py --serial S train new --name "Samsung A54" [--base moto_g85]
+py main.py --serial S --profile samsung_a54 train shot --screen map
+py main.py --profile samsung_a54 train status | save --screen map | check --screen map | delete
+```
+
+## Templates a mano
+
+```
+py main.py --profile <id> template <nombre>                       # captura del celular en vivo
+py main.py --profile <id> template <nombre> --image captura.png   # desde una captura guardada
+```
+
+El comando guarda `<nombre>.png` en el perfil y anota en `regions.yaml` la zona de búsqueda.
 Para ajustar el umbral de un template en particular, agregá `threshold: 0.8` en
 su entrada de `regions.yaml`.
 
@@ -57,7 +100,7 @@ Ya están todos recortados (capturas en `screenshots/hearts/`). Juego en inglés
 | `play_exit`, `play_camera`, `souvenir_text`, `photo_share`, `photo_exit` | Modo PLAY: salir, cámara, souvenir, foto tomada |
 | `swap_title`, `swap_yes` | Confirmación de cambio de compañero (si no aparece, se llegó al límite diario) |
 | `search_bar`, `sort_fab_cp`, `sort_fab_recent`, `sort_menu_cp` | Grilla de Pokémon: buscador y orden por PC |
-| `round_x`, `round_x__2` | X redonda de la grilla y del menú principal |
+| `round_x`, `round_x__main_menu` | X redonda de la grilla y del menú principal |
 | `menu_battle`, `battle_blanche`, `leader_battle`, `league_master` | Menú → BATTLE → Blanche → liga |
 | `party_use`, `party_exit`, `exit_battle_title`, `picker_done`, `buddy_badge` | Armado de equipo y elección del compañero |
 | `battle_flee`, `surrender_title`, `battle_done` | Rendirse y "GOOD EFFORT!" |

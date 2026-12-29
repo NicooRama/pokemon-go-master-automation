@@ -1,16 +1,16 @@
 """Reconocimiento de pantallas por template matching (OpenCV).
 
 Cada "template" es un recorte PNG de algo reconocible (un botón, un ícono, un
-texto) guardado en templates/<nombre>.png. Opcionalmente tiene una región de
-búsqueda en templates/regions.yaml para ser más rápido y evitar falsos positivos.
+texto) guardado en profiles/<perfil>/templates/<nombre>.png. Opcionalmente tiene una región de
+búsqueda en regions.yaml (misma carpeta) para ser más rápido y evitar falsos positivos.
 
 Variantes: `nombre__2.png`, `nombre__3.png`... son versiones alternativas del
 mismo template (p. ej. SEND GIFT en perfiles con distinto diseño). Se usa la que
 mejor coincida.
 
 Los frames se reescalan a `reference_width` antes de comparar, así que los
-templates hay que recortarlos de capturas del mismo celular (cualquier
-resolución sirve mientras la relación de aspecto sea la misma).
+templates hay que recortarlos de capturas del mismo celular: cada pantalla
+distinta tiene su perfil (host/profiles/<id>/templates, ver pogo/profiles.py).
 """
 
 from __future__ import annotations
@@ -41,8 +41,12 @@ class Template:
 
 
 class Vision:
-    def __init__(self, templates_dir: str, reference_width: int = 1080, default_threshold: float = 0.85):
-        self.templates_dir = templates_dir
+    def __init__(self, templates_dir: str | list[str], reference_width: int = 1080,
+                 default_threshold: float = 0.85):
+        # Varias carpetas = perfil de pantalla + perfil base: cada template se toma de la
+        # primera carpeta que lo tenga (con todas sus variantes de esa misma carpeta).
+        self.templates_dirs = [templates_dir] if isinstance(templates_dir, str) else list(templates_dir)
+        self.templates_dir = self.templates_dirs[0]
         self.reference_width = reference_width
         self.default_threshold = default_threshold
         self.templates: dict[str, list[Template]] = {}  # nombre -> variantes
@@ -51,25 +55,33 @@ class Vision:
     # ------------------------------------------------------------------ carga
 
     def reload(self) -> None:
-        meta_path = os.path.join(self.templates_dir, "regions.yaml")
+        self.templates.clear()
+        for d in self.templates_dirs:
+            for name, variants in self._load_dir(d).items():
+                self.templates.setdefault(name, variants)
+
+    @staticmethod
+    def _load_dir(templates_dir: str) -> dict[str, list[Template]]:
+        out: dict[str, list[Template]] = {}
+        if not os.path.isdir(templates_dir):
+            return out
+        meta_path = os.path.join(templates_dir, "regions.yaml")
         meta = {}
         if os.path.exists(meta_path):
             with open(meta_path, encoding="utf-8") as f:
                 meta = yaml.safe_load(f) or {}
-        self.templates.clear()
-        if not os.path.isdir(self.templates_dir):
-            return
-        for fname in os.listdir(self.templates_dir):
+        for fname in sorted(os.listdir(templates_dir)):
             if not fname.lower().endswith(".png"):
                 continue
             stem = os.path.splitext(fname)[0]
             name = stem.split("__")[0]  # btn_send_gift__2 es una variante de btn_send_gift
-            img = cv2.imread(os.path.join(self.templates_dir, fname), cv2.IMREAD_COLOR)
+            img = cv2.imread(os.path.join(templates_dir, fname), cv2.IMREAD_COLOR)
             if img is None:
                 continue
             m = meta.get(stem, {}) or {}
             region = tuple(m["region"]) if m.get("region") else None
-            self.templates.setdefault(name, []).append(Template(stem, img, region, m.get("threshold")))
+            out.setdefault(name, []).append(Template(stem, img, region, m.get("threshold")))
+        return out
 
     def has(self, name: str) -> bool:
         return name in self.templates
@@ -91,7 +103,7 @@ class Vision:
         región guardada en regions.yaml."""
         variants = self.templates.get(name)
         if not variants:
-            raise KeyError(f"Falta el template '{name}' (templates/{name}.png)")
+            raise KeyError(f"Falta el template '{name}' ({self.templates_dir}/{name}.png): entrená esa pantalla")
         best = None
         for t in variants:
             m = self._find_one(frame, name, t, threshold, region)

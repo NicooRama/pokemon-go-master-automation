@@ -1,0 +1,6 @@
+name: Samsung galaxy fold
+device: {model: moto g85 5G, width: 1080, height: 2400}
+based_on: moto_g85
+coords: {}
+anchors: {}
+trained: []

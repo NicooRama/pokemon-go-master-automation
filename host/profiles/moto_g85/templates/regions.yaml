@@ -58,7 +58,7 @@ btn_send_gift:
   - 0.672
   - 0.412
   - 0.775
-btn_send_gift__2:
+btn_send_gift__friend_profile_remote:
   region:
   - 0.088
   - 0.654
@@ -70,13 +70,13 @@ btn_sort:
   - 0.883
   - 0.991
   - 0.998
-btn_sort__2:
+btn_sort__friends_list_sorted:
   region:
   - 0.761
   - 0.883
   - 0.991
   - 0.998
-btn_sort__3:
+btn_sort__friends_list_sorted2:
   region:
   - 0.761
   - 0.883
@@ -244,7 +244,7 @@ round_x:
   - 0.87
   - 0.6
   - 1.0
-round_x__2:
+round_x__main_menu:
   region:
   - 0.4
   - 0.861

@@ -8,19 +8,25 @@
   py main.py screenshot [-o archivo.png]   guarda una captura del celular
   py main.py template NOMBRE [--image f]   recorta un template con el mouse
   py main.py detect [--image f]            muestra qué templates se ven en pantalla
+  py main.py profiles                      perfiles de pantalla (JSON)
+  py main.py train ACCION ...              entrenar un perfil de pantalla nuevo (lo usa la interfaz)
   py main.py tap X Y                       toque de prueba (coordenadas 0..1)
   py main.py swipe X1 Y1 X2 Y2 [MS]        swipe de prueba
+  py main.py type TEXTO                    escribe texto (en el campo con foco)
+  py main.py key back|enter|del|move_end   tecla de prueba
 
 Opciones globales (antes del comando):
   --config config.yaml   archivo de configuración (default)
   --serial SERIAL        dispositivo adb a usar (pisa los `serial` de la config)
   --touch adb|esp32      backend de toques (pisa touch.backend)
+  --profile ID           perfil de pantalla (host/profiles/ID; pisa `profile` de la config)
   --control-stdin        acepta pause/resume/stop por stdin (lo usa la GUI)
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import sys
@@ -30,6 +36,7 @@ import cv2
 import yaml
 
 from pogo import control
+from pogo import profiles
 from pogo.bot import Bot
 from pogo.control import StopRequested
 from pogo.capture import create_capture
@@ -57,10 +64,21 @@ def apply_overrides(cfg: dict, args) -> None:
                 sec[b] = {**(sec.get(b) or {}), "serial": args.serial}
 
 
+def apply_profile(cfg: dict, args) -> None:
+    """Templates y coordenadas del perfil de pantalla elegido (host/profiles/<id>)."""
+    pid = getattr(args, "profile", None) or cfg.get("profile") or profiles.DEFAULT_PROFILE
+    if not profiles.exists(pid):
+        sys.exit(f"No existe el perfil de pantalla '{pid}' (hay: "
+                 f"{', '.join(p['id'] for p in profiles.list_profiles()) or 'ninguno'})")
+    profiles.apply(cfg, pid)
+    logging.getLogger("pogo").debug("Perfil de pantalla: %s", pid)
+
+
 def make_vision(cfg: dict) -> Vision:
     v = cfg.get("vision", {})
+    dirs = v.get("templates_dirs") or [os.path.join(HERE, v.get("templates_dir", "templates"))]
     return Vision(
-        templates_dir=os.path.join(HERE, v.get("templates_dir", "templates")),
+        templates_dir=dirs,
         reference_width=v.get("reference_width", 1080),
         default_threshold=v.get("default_threshold", 0.85),
     )
@@ -165,7 +183,7 @@ def cmd_hearts(cfg: dict, args) -> None:
     try:
         bot = Bot(capture, touch, make_vision(cfg), cfg.get("humanize"),
                   debug_dir=os.path.join(HERE, cfg.get("vision", {}).get("debug_dir", "debug")))
-        digits_dir = os.path.join(HERE, cfg.get("vision", {}).get("templates_dir", "templates"), "digits")
+        digits_dir = profiles.digits_dir(cfg["profile"])
         stats = HeartsRunner(bot, hcfg, digits_dir).run()
         logging.info("Listo: %s", stats)
     finally:
@@ -235,6 +253,59 @@ def cmd_detect(cfg: dict, args) -> None:
         print(f"[{mark}] {name:<22} score={score:.3f} umbral={thr:.2f}")
 
 
+def emit(data: dict) -> None:
+    """Respuesta para la interfaz: una línea de JSON en stdout."""
+    sys.stdout.reconfigure(encoding="utf-8")
+    print("@@JSON " + json.dumps(data, ensure_ascii=False), flush=True)
+
+
+def cmd_profiles(cfg: dict, args) -> None:
+    from pogo.train_manifest import SCREENS
+
+    emit({"ok": True, "default": cfg.get("profile") or profiles.DEFAULT_PROFILE, "total_screens": len(SCREENS),
+          "profiles": [{"id": p["id"], "name": p.get("name", p["id"]), "device": p.get("device") or {},
+                        "based_on": p.get("based_on"), "trained": len(p.get("trained", []))}
+                       for p in profiles.list_profiles()]})
+
+
+def cmd_train(cfg: dict, args) -> None:
+    from pogo import trainer
+
+    serial = (cfg.get("touch", {}).get("adb") or {}).get("serial")
+    pid = args.profile
+    try:
+        if args.action == "new":
+            if not args.name:
+                raise ValueError("Falta --name")
+            device = {}
+            if not args.no_device:
+                try:
+                    device = trainer.device_info(serial)
+                except Exception as e:  # noqa: BLE001 - sin celular igual se puede crear
+                    logging.getLogger("pogo").warning("No pude leer el modelo del celular: %s", e)
+            p = profiles.create(args.name, args.base or profiles.DEFAULT_PROFILE, device)
+            emit({"ok": True, "profile": p["id"]})
+            return
+        if not pid:
+            raise ValueError("Falta --profile")
+        if args.action == "status":
+            emit({"ok": True, **trainer.status(pid)})
+        elif args.action == "shot":
+            emit({"ok": True, **trainer.shot(pid, args.screen, serial)})
+        elif args.action == "save":
+            payload = json.loads(sys.stdin.readline() if args.payload == "-" else args.payload)
+            emit({"ok": True, **trainer.save(pid, args.screen, payload)})
+        elif args.action == "check":
+            emit({"ok": True, "scores": trainer.check(pid, args.screen)})
+        elif args.action == "delete":
+            profiles.delete(pid)
+            emit({"ok": True})
+    except Exception as e:  # noqa: BLE001 - la interfaz muestra el mensaje
+        logging.getLogger("pogo").debug("train", exc_info=True)
+        emit({"ok": False, "error": str(e)})
+        sys.exit(1)
+
+
 def cmd_tap(cfg: dict, args) -> None:
     with create_touch(cfg["touch"]) as t:
         t.tap(args.x, args.y)
@@ -247,12 +318,25 @@ def cmd_swipe(cfg: dict, args) -> None:
     print("OK")
 
 
+def cmd_type(cfg: dict, args) -> None:
+    with create_touch(cfg["touch"]) as t:
+        t.type_text(args.text)
+    print("OK")
+
+
+def cmd_key(cfg: dict, args) -> None:
+    with create_touch(cfg["touch"]) as t:
+        t.press_key(args.key)
+    print("OK")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="Automatización de Pokémon GO")
     p.add_argument("--config", default=os.path.join(HERE, "config.yaml"))
     p.add_argument("-v", "--verbose", action="store_true")
     p.add_argument("--serial", help="dispositivo adb (adb devices)")
     p.add_argument("--touch", choices=["adb", "esp32"], help="backend de toques")
+    p.add_argument("--profile", help="perfil de pantalla (host/profiles/ID)")
     p.add_argument("--control-stdin", action="store_true", help="pause/resume/stop por stdin")
     # -v también después del comando (main.py gifts -v); SUPPRESS para no pisar el global
     common = argparse.ArgumentParser(add_help=False)
@@ -289,6 +373,21 @@ def main() -> None:
     s = sub.add_parser("detect", parents=[common], help="diagnóstico de templates")
     s.add_argument("--image")
 
+    s = sub.add_parser("type", parents=[common], help="escribir texto de prueba")
+    s.add_argument("text")
+    s = sub.add_parser("key", parents=[common], help="tecla de prueba")
+    s.add_argument("key", choices=["back", "enter", "del", "move_end"])
+
+    sub.add_parser("profiles", parents=[common], help="perfiles de pantalla (JSON)")
+
+    s = sub.add_parser("train", parents=[common], help="entrenar un perfil de pantalla (JSON, lo usa la interfaz)")
+    s.add_argument("action", choices=["new", "status", "shot", "save", "check", "delete"])
+    s.add_argument("--name", help="new: nombre del perfil")
+    s.add_argument("--base", help="new: perfil base (default moto_g85)")
+    s.add_argument("--no-device", action="store_true", help="new: no leer modelo/tamaño por adb")
+    s.add_argument("--screen", help="shot/save/check: id de la pantalla")
+    s.add_argument("--payload", default="-", help="save: JSON (o - para leerlo de stdin)")
+
     s = sub.add_parser("tap", parents=[common], help="toque de prueba")
     s.add_argument("x", type=float)
     s.add_argument("y", type=float)
@@ -303,12 +402,14 @@ def main() -> None:
                         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s", datefmt="%H:%M:%S")
     cfg = load_config(args.config)
     apply_overrides(cfg, args)
+    if args.cmd not in ("profiles", "train", "tap", "swipe", "type", "key"):
+        apply_profile(cfg, args)
     if args.control_stdin:
         control.listen_stdin()
     commands = {"open-gifts": cmd_open_gifts, "send-gifts": cmd_send_gifts, "gifts": cmd_gifts, "hearts": cmd_hearts,
                 "pvp": cmd_pvp,
                 "screenshot": cmd_screenshot, "template": cmd_template, "detect": cmd_detect, "tap": cmd_tap,
-                "swipe": cmd_swipe}
+                "swipe": cmd_swipe, "type": cmd_type, "key": cmd_key, "profiles": cmd_profiles, "train": cmd_train}
     try:
         commands[args.cmd](cfg, args)
     except (StopRequested, KeyboardInterrupt):
